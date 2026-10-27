@@ -1,0 +1,13 @@
+# Build output and local caches
+.gradle/
+.kotlin/
+build/
+out/
+
+# IntelliJ IDEA settings
+.idea/
+*.iml
+
+# macOS metadata and temporary Office files
+.DS_Store
+~$*
