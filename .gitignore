@@ -4,6 +4,14 @@
 build/
 out/
 
+# Local account data and HTTP session files
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.cookies
+
 # IntelliJ IDEA settings
 .idea/
 *.iml

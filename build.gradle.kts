@@ -1,10 +1,11 @@
 plugins {
     kotlin("jvm") version "2.4.21"
+    kotlin("plugin.serialization") version "2.4.21"
     application
 }
 
 group = "com.campusclub"
-version = "0.1.0"
+version = "0.2.0"
 
 repositories {
     mavenCentral()
@@ -15,6 +16,9 @@ val ktorVersion = "3.6.0"
 dependencies {
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")
+    implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
+    implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
 
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
