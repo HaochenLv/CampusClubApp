@@ -2,27 +2,20 @@
 
 A campus club activity management system developed incrementally.
 
-## Current milestone: M4 — student registration
+## LAN edition · 0.6.0
 
-Organisers can create and edit drafts, submit immutable versions for review,
-and revise an activity returned for changes. Assigned reviewers can approve, request
-changes, or reject. Students see only approved activities from active clubs.
-The monochrome interface keeps Discover and My activities in the main navigation.
-The top-right account menu contains My profile, My clubs, refresh, and sign out.
-Activity creation, management, and review are accessed inside My clubs according
-to the assigned roles.
-Students can register for approved activities, see live place availability, view
-their registrations in My activities, and withdraw before registration closes.
-Editing published activities, activity cancellation, notifications, PWA, and public
-deployment remain outside this increment.
+Students can find an activity, open its shareable link, register, and check their bookings on the same Wi-Fi. Organisers manage drafts, participants, changes and cancellations. Reviewers can compare submissions and revisit decisions. The Mac administrator manages clubs, roles and account access.
 
-| Milestone | Scope | Version |
-| --- | --- | --- |
-| M0 | Ktor startup, health endpoint, Gradle Wrapper, test | `v0.1.0` |
-| M1 | Simulated identity and login | `v0.2.0` |
-| M2 + initial web | Local admin, clubs, roles, browser interface | `0.3.0`, untagged |
-| M3 | Drafts, review decisions, revision history, published activities | `0.4.0`, untagged |
-| M4 | Registration, capacity, withdrawal, My activities | `0.5.0` working tree; not tagged yet |
+| Milestone | Implemented scope |
+| --- | --- |
+| M0–M2 | Startup, simulated sign-in, clubs and locally managed roles |
+| M3–M4 | Activity drafts, review, publication, booking and withdrawal |
+| M5 | Changes after publication, cancellation and registration rounds |
+| M6 | Personal notices, acknowledgement, optional SMTP delivery and retries |
+| M7 | Responsive LAN site, activity links, app manifest and offline landing in a secure context |
+| M8 | Requirement mapping, four-role walkthrough and regression evidence |
+
+The agreed registration entry is an ordinary activity link. Scheduled attendance reminders and cross-network deployment are deferred. See the [LAN acceptance record](docs/LAN_Acceptance.md).
 
 ## Requirements
 
@@ -72,21 +65,13 @@ so the interface does not depend on a CDN or the university website at runtime.
 
 ## Open on a phone over Wi-Fi
 
-Connect the phone and Mac to the same Wi-Fi. Find the Mac's Wi-Fi address with
-`ipconfig getifaddr en0`, then start the ordinary listener with that exact origin:
+Connect the phone and Mac to the same Wi-Fi, keep the Mac awake and run this command with the previous server stopped. The launcher builds the app on first use and when the application sources change. A fresh checkout needs internet access for the first build. An up-to-date installed build starts directly and works without internet access.
 
 ```sh
-CAMPUS_CLUB_HOST=0.0.0.0 \
-CAMPUS_CLUB_ALLOWED_ORIGINS=http://192.168.0.103:8080 \
-./gradlew run
+./scripts/run-lan.sh
 ```
 
-Replace the example address with the current Mac address. Open
-`http://192.168.0.103:8080/` on the phone. The Mac must remain awake and the server
-must keep running. If macOS requests incoming access for Java, allow that application.
-The administrator listener on port 8081 stays local; the extra origin is only
-accepted for ordinary-user requests on port 8080. Unset these environment variables
-to return to the default local-only mode. This does not configure public hosting.
+Open the first address printed by the script on the phone. The second address opens administration on the Mac. Run the script again after switching networks. On a machine with multiple network adapters, set `CAMPUS_CLUB_LAN_IP` to the IPv4 address of the Wi-Fi adapter. Normal browsing, booking and club management work over LAN HTTP. The service worker's offline landing requires a secure context, such as localhost or HTTPS.
 
 ## Demonstration accounts
 
@@ -212,23 +197,15 @@ M4 walkthrough to register for it.
 
 Student and teacher accounts share two main entries and an account menu:
 
-- **Discover**: approved activity details with an upcoming registration deadline,
-  including the club, description, location, schedule, requirements, current places,
-  and a Register action when registration is open.
-- **Account menu → My clubs**: only clubs where this account has organiser or reviewer access. Open
-  a club to create/manage its activities or review its submissions, according to the
-  assigned roles. Unassigned accounts see “You have no clubs yet”.
-- **My activities**: the student's current registrations, including activities whose
-  deadline has passed. Students may withdraw before the deadline; withdrawn records
-  stay in SQLite as history and disappear from this current list.
-- **Account menu → My profile**: account identity and current club-role assignments.
+- **Discover** shows approved activities with an upcoming registration deadline. Search by keyword or activity date, check requirements and remaining places, or open an activity link.
+- **My activities** lists current bookings and keeps cancelled and superseded bookings in a separate history. Before the deadline, withdrawal releases the place. A voluntary withdrawal remains in the database.
+- **Account menu → My clubs** opens the organiser workspace or assigned review queue and review history. Accounts without a club role see an empty state.
+- **My profile** shows identity and current club roles. Unread updates appear on the dashboard. Acknowledging one keeps it in that user's notice history.
 
 Both sign-in pages have a password visibility toggle and inline error messages.
 The ordinary sign-in page provides Student/Teacher switches. The account menu closes
 on outside click, Escape, or focus leaving it; Escape returns focus to its trigger.
-Time ordering is checked in the form and on the server. Past dates may be retained
-in a draft; submission and approval both reject a registration deadline at or before
-server time. Saving a draft never publishes or submits it automatically.
+Time ordering is checked in the form and on the server. A draft can be incomplete. Publishing a new activity requires all fields and a future registration deadline. An edit can retain the original deadline after registration closes if the activity has yet to start.
 
 ## Try the M3 activity workflow
 
@@ -253,11 +230,7 @@ when assigned those roles. All three demonstration accounts use the passwords li
    without internal review comments. Activities whose registration deadline has passed
    are omitted from this browsing list.
 
-**Reject** is also supported and requires a reason. A rejected activity is terminal
-in M3; a returned-for-changes activity can create a new draft. Approved activities
-cannot be edited yet. A stale save, duplicate submission, or second review returns
-`409` rather than overwriting another person's work. Times use the browser timezone
-on screen and UTC instants on the server.
+**Reject** and **Request changes** require a reason. Organisers can propose changes to a published activity before it starts. The old version stays available during review. Approval keeps existing places when the new capacity can fit all current bookings. If it cannot, a future opening is required and a new registration round begins. Stale saves, duplicate submissions and competing reviews return `409`. Dates are displayed in the browser's local timezone.
 
 See [M3 workflow and API contract](docs/M3_Activity_Workflow.md) for payloads, state
 transitions, validation limits, and verification evidence.
@@ -270,6 +243,13 @@ All ordinary endpoints below require a student or teacher session.
 | --- | --- |
 | `GET /api/v1/clubs` | List active clubs |
 | `GET /api/v1/users/me/roles` | List own roles in active clubs |
+| `GET /api/v1/activities/{activityId}` | Published activity details. A cancelled public link returns `410` with the reason |
+| `POST /api/v1/activities/{activityId}/edits` | Create a draft based on the current published version |
+| `POST /api/v1/activities/{activityId}/cancel` | Confirm the published `versionId` and `title` and provide a `reason` |
+| `GET /api/v1/activities/{activityId}/participants` | Organiser-only current list and capacity |
+| `GET /api/v1/reviews/pending`, `GET /api/v1/reviews/history` | Pending submissions and recorded decisions in the reviewer's assigned active clubs |
+| `GET /api/v1/notifications/me` | Own unread notifications. Add `?history=true` to include acknowledged items |
+| `POST /api/v1/notifications/{id}/acknowledge` | Confirm an update for the signed-in user |
 | `GET /api/v1/clubs/{clubId}/management` | Return club and own roles; `403` without a role in this active club |
 
 Only the independent port 8081 serves administrator routes. Protected endpoints
@@ -280,12 +260,15 @@ require an administrator session; ordinary user cookies never authorize them.
 | `POST /admin/api/auth/login` | JSON `username`, `password`; `200` and admin cookie |
 | `GET /admin/api/auth/me` | Current administrator; `200` |
 | `POST /admin/api/auth/logout` | Revoke session; `204`, also when already logged out |
-| `GET /admin/api/users` | Demo users and status, excluding password hashes; `200` |
+| `GET /admin/api/users` | Demo users and status |
+| `GET /admin/api/accounts` | Account directory with roles, clubs and access status |
+| `GET /admin/api/activities` | All activities with their club and current workflow status |
+| `PATCH /admin/api/users/{userId}/status` | Confirm `campusNumber`, `expectedStatus`, new `status` and `reason`. Revokes existing sessions |
 | `GET /admin/api/clubs` | All clubs including inactive clubs; `200` |
 | `POST /admin/api/clubs` | JSON `name`, `description` (optional), `organiserId`, `reviewerId`; `201` |
 | `GET /admin/api/clubs/{clubId}/roles` | Club assignments; `200` |
-| `POST /admin/api/clubs/{clubId}/roles` | JSON `userId`, `role` (`ORGANISER` or `REVIEWER`); `201` |
-| `DELETE /admin/api/clubs/{clubId}/roles/{userId}/{role}` | Revoke assignment; `204` |
+| `POST /admin/api/clubs/{clubId}/roles` | JSON `userId`, `role` (`ORGANISER` or `REVIEWER`) and `reason`. Returns `201` |
+| `DELETE /admin/api/clubs/{clubId}/roles/{userId}/{role}` | JSON `reason`. Revokes the assignment and returns `204` |
 | `PATCH /admin/api/clubs/{clubId}/status` | JSON `status` (`ACTIVE` or `INACTIVE`); `200` |
 | `GET /admin/api/audit-logs` | Latest 100 administrator audit entries; `200` |
 
@@ -299,9 +282,7 @@ sessions `401`. Body-bearing endpoints require JSON (`415` otherwise).
 Club creation and initial roles commit together. Changes and their audit records
 also share a transaction, so a failure leaves no partial update. Revocation and
 club deactivation take effect on the next protected request, without a new login.
-During M3, an inactive club is hidden from ordinary lists and cannot create, submit,
-or approve activities. Reactivating it restores access to its existing records.
-Permanent cancellation and invalidation on deactivation are deferred to M5.
+Deactivating a club cancels its future published activities, closes their bookings and invalidates pending submissions. Started activities retain their booking records. Reactivation restores access to the club and its history. Cancelled activities stay cancelled.
 
 Administrator cookies use a separate name, `campus_admin_session`, and `Path=/admin`.
 Cookies are not isolated by port, so administrator writes also check the exact
@@ -327,7 +308,7 @@ and withdrawal. An organiser role does not prevent a Student from signing up.
 | Endpoint on port 8080 | Result |
 | --- | --- |
 | `GET /api/v1/registrations/availability` | Published activity counts, window states, and own available actions |
-| `GET /api/v1/registrations/me` | Own current registrations; teachers receive an empty list |
+| `GET /api/v1/registrations/me` | Own current, cancelled and superseded bookings in date order. Teachers receive an empty list |
 | `POST /api/v1/activities/{activityId}/registrations` | `201` for a new registration, `200` for an existing active registration |
 | `POST /api/v1/registrations/{registrationId}/withdraw` | `204`; only the owning student can withdraw |
 
@@ -335,7 +316,13 @@ New signup and withdrawal reject foreign origins. Unauthenticated access returns
 `401`, teacher write attempts return `403`, and a closed/not-yet-open window or a
 full activity returns `409`. Registration history is retained rather than deleted.
 Availability and counts update when data is refreshed or an action completes.
-Full detail and validation notes are in `docs/M4_Registration.md`.
+The original [M4 registration contract](docs/M4_Registration.md) describes booking and withdrawal. The [LAN acceptance record](docs/LAN_Acceptance.md) covers later edits, cancellations and rounds.
+
+## Email delivery
+
+Important changes create personal in-app notices. To also deliver email, set `CAMPUS_CLUB_MAIL_TO` to a comma-separated mapping of campus numbers to consenting recipients (for example `s2=student@example.test`). Set `CAMPUS_CLUB_SMTP_HOST`, `CAMPUS_CLUB_SMTP_PORT` (default `587`) and `CAMPUS_CLUB_MAIL_FROM` before starting the app. Set `CAMPUS_CLUB_SMTP_USER` and `CAMPUS_CLUB_SMTP_PASSWORD` when the server requires login.
+
+Mail for mapped recipients is queued in SQLite alongside the notice. A background sender retries after delivery failures and resumes after a restart. External SMTP connections require STARTTLS. The LAN acceptance run delivered to a temporary SMTP inbox on the Mac.
 
 ## Web interface and assets
 
@@ -385,15 +372,9 @@ They do not require a separately running server or available ports 8080/8081.
 `build` also runs tests and produces application archives.
 To compile and test from a clean build directory, run `./gradlew clean build`.
 
-The HTML test report is at `build/reports/tests/test/index.html`.
-JavaScript syntax can also be checked with `node --check` on each of the four scripts.
+The HTML test report is at `build/reports/tests/test/index.html`. The LAN suite also tests bookings made during a pending capacity cut, competing decisions, old links, scoped review history, cancellation, account restoration, mail retries and an upgrade of a populated M4 database.
 
-Browser checks additionally cover student/admin login, club creation, assignment and
-removal, confirmation cancellation, club deactivation/reactivation, session restoration,
-logout, the complete M3 revision/approval/browse flow, validation feedback, and the
-layout at 390px width. This is a desktop viewport simulation, not a physical phone
-connection. Browser checks are manual acceptance checks,
-not an installed browser-automation test dependency.
+The [LAN acceptance record](docs/LAN_Acceptance.md) describes the four-role Chrome run, including a 390px phone viewport, a cancelled activity link and local SMTP receipt.
 
 ## Read the code in IntelliJ IDEA
 
@@ -432,7 +413,10 @@ cannot hide a confirmed registration or trigger an accidental repeated write.
 - `src/main/kotlin/com/campusclub/activities/`: activity payloads, validation, and ordinary HTTP routes.
 - `src/main/kotlin/com/campusclub/data/ActivityRepository.kt`: activity versions, permissions, transitions, and atomic review decisions.
 - `src/main/kotlin/com/campusclub/registrations/`: registration responses and authenticated HTTP routes.
-- `src/main/kotlin/com/campusclub/data/RegistrationRepository.kt`: registration windows, capacity, idempotency, and withdrawal transactions.
+- `src/main/kotlin/com/campusclub/data/RegistrationRepository.kt` checks booking windows, capacity, repeated registrations and withdrawals.
+- `src/main/kotlin/com/campusclub/data/ActivityLifecycle.kt` handles approvals, rounds and cancellations in the same transaction as the affected registrations and notices.
+- `src/main/kotlin/com/campusclub/data/CampusSchema.kt` upgrades existing databases and preserves their records.
+- `src/main/kotlin/com/campusclub/notifications/` serves personal notices and delivers queued mail.
 - `src/main/kotlin/com/campusclub/http/HttpSupport.kt`: JSON errors, origin checks, and cookies.
 - `src/test/kotlin/`: endpoint, persistence, and password tests.
 - `.gitignore`: excludes generated files, local IDE settings, and temporary files.
@@ -453,15 +437,8 @@ club-role and version-state checks -> SQLite transaction -> JSON response -> pag
 refresh. Publishing updates the reviewed version and activity's public-version
 reference in the same transaction; there is no partially published state.
 
-The existing `Campus_Club_System_Design_V1.0.md` is a long-term design reference;
-it includes future features that have not yet been implemented.
+The original [system design](Campus_Club_System_Design_V1.0.md) records the proposed architecture and wider deployment plan. The [LAN acceptance record](docs/LAN_Acceptance.md) tracks the implemented scope.
 
 ## Version control
 
-The private remote is <https://github.com/HaochenLv/CampusClubApp>.
-Review and test each milestone before committing it. Push reviewed commits and
-create a version tag for each completed milestone. `v0.1.0` preserves M0 and
-`v0.2.0` preserves M1. M2, M3, and M4 changes remain uncommitted for review. A local source snapshot
-of M2 was saved under `.gradle/milestone-backups/` before M3 changes; it is excluded
-from Git and is not a release tag.
-Include all four Gradle Wrapper files, including the wrapper JAR, in version control.
+The private remote is <https://github.com/HaochenLv/CampusClubApp>. Tags `v0.1.0` and `v0.2.0` preserve M0 and M1. Local commit `d28cf3a` preserves the working M2–M4 milestone before the LAN changes. Runtime data and credentials are excluded from Git.

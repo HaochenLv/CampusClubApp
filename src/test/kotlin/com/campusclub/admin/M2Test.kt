@@ -149,11 +149,11 @@ class M2Test {
         val club = Json.decodeFromString<Club>(created.bodyAsText())
         val path = "/admin/api/clubs/${club.id}"
         assertEquals(2, Json.decodeFromString<List<RoleAssignment>>(client.read("$path/roles", cookie).bodyAsText()).size)
-        val grant = """{"userId":2,"role":"ORGANISER"}"""
+        val grant = """{"userId":2,"role":"ORGANISER","reason":"Club handover"}"""
         assertEquals(HttpStatusCode.Created, client.write("$path/roles", cookie, grant).status)
         assertEquals(HttpStatusCode.Conflict, client.write("$path/roles", cookie, grant).status)
-        assertEquals(HttpStatusCode.NoContent, client.write("$path/roles/2/ORGANISER", cookie, "", HttpMethod.Delete).status)
-        assertEquals(HttpStatusCode.NoContent, client.write("$path/roles/2/ORGANISER", cookie, "", HttpMethod.Delete).status)
+        assertEquals(HttpStatusCode.NoContent, client.write("$path/roles/2/ORGANISER", cookie, """{"reason":"Club handover"}""", HttpMethod.Delete).status)
+        assertEquals(HttpStatusCode.NoContent, client.write("$path/roles/2/ORGANISER", cookie, """{"reason":"Club handover"}""", HttpMethod.Delete).status)
         assertEquals(HttpStatusCode.OK, client.write("$path/status", cookie, """{"status":"INACTIVE"}""", HttpMethod.Patch).status)
         assertEquals(HttpStatusCode.Conflict, client.write("$path/roles", cookie, grant).status)
         assertEquals(HttpStatusCode.OK, client.write("$path/status", cookie, """{"status":"ACTIVE"}""", HttpMethod.Patch).status)
@@ -183,8 +183,8 @@ class M2Test {
             assertEquals(HttpStatusCode.BadRequest, client.write("/admin/api/clubs/${club.id}/roles", cookie, body).status)
         }
         Database(dbPath).transaction { it.createStatement().use { s -> s.executeUpdate("UPDATE app_users SET status = 'SUSPENDED' WHERE id = 2") } }
-        assertEquals(HttpStatusCode.Conflict, client.write("/admin/api/clubs/${club.id}/roles", cookie, """{"userId":2,"role":"ORGANISER"}""").status)
-        assertEquals(HttpStatusCode.Conflict, client.write("/admin/api/clubs/${club.id}/roles", cookie, """{"userId":2,"role":"REVIEWER"}""").status)
+        assertEquals(HttpStatusCode.Conflict, client.write("/admin/api/clubs/${club.id}/roles", cookie, """{"userId":2,"role":"ORGANISER","reason":"Club handover"}""").status)
+        assertEquals(HttpStatusCode.Conflict, client.write("/admin/api/clubs/${club.id}/roles", cookie, """{"userId":2,"role":"REVIEWER","reason":"Club handover"}""").status)
         assertEquals(HttpStatusCode.Conflict, client.write("/admin/api/clubs", cookie, """{"name":"Suspended reviewer","organiserId":3,"reviewerId":2}""").status)
         assertEquals(1, clubs.listClubs().size)
         assertEquals(HttpStatusCode.BadRequest, client.read("/admin/api/clubs/no-id/roles", cookie).status)
@@ -198,8 +198,8 @@ class M2Test {
         assertEquals(HttpStatusCode.Created, created.status)
         val club = Json.decodeFromString<Club>(created.bodyAsText())
         val path = "/admin/api/clubs/${club.id}/roles"
-        assertEquals(HttpStatusCode.Created, client.write(path, cookie, """{"userId":1,"role":"ORGANISER"}""").status)
-        assertEquals(HttpStatusCode.Created, client.write(path, cookie, """{"userId":3,"role":"REVIEWER"}""").status)
+        assertEquals(HttpStatusCode.Created, client.write(path, cookie, """{"userId":1,"role":"ORGANISER","reason":"Club handover"}""").status)
+        assertEquals(HttpStatusCode.Created, client.write(path, cookie, """{"userId":3,"role":"REVIEWER","reason":"Club handover"}""").status)
         val roles = Json.decodeFromString<List<RoleAssignment>>(client.read(path, cookie).bodyAsText())
         for (userId in listOf(1L, 3L)) {
             assertEquals(setOf(ClubRole.ORGANISER, ClubRole.REVIEWER), roles.filter { it.userId == userId }.map { it.role }.toSet())
@@ -218,9 +218,9 @@ class M2Test {
         assertEquals(HttpStatusCode.OK, client.read("/api/v1/clubs/${music.id}/management", student).status)
         assertEquals(HttpStatusCode.Forbidden, client.read("/api/v1/clubs/${art.id}/management", student).status)
         assertEquals(2, Json.decodeFromString<List<ClubMembership>>(client.read("/api/v1/users/me/roles", teacher).bodyAsText()).size)
-        clubs.grant(1, art.id, AssignRoleRequest(1, ClubRole.ORGANISER))
+        clubs.grant(1, art.id, AssignRoleRequest(1, ClubRole.ORGANISER, "Club handover"))
         assertEquals(HttpStatusCode.OK, client.read("/api/v1/clubs/${art.id}/management", student).status)
-        clubs.revoke(1, music.id, 1, ClubRole.ORGANISER)
+        clubs.revoke(1, music.id, 1, ClubRole.ORGANISER, "Club handover")
         assertEquals(HttpStatusCode.Forbidden, client.read("/api/v1/clubs/${music.id}/management", student).status)
         clubs.changeStatus(1, art.id, ClubStatus.INACTIVE)
         assertEquals(HttpStatusCode.Forbidden, client.read("/api/v1/clubs/${art.id}/management", student).status)

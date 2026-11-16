@@ -21,7 +21,7 @@ private val AdminOriginCheck = createRouteScopedPlugin("AdminOriginCheck") {
     }
 }
 
-fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, clubs: ClubRepository, sessions: SessionStore) {
+fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, clubs: ClubRepository, sessions: SessionStore, access: AccountAdministration) {
     val dummyHash = PasswordHasher.hash("UnknownAdminPlaceholder")
     route("/admin/api") {
         // Cookies ignore port boundaries, so every write checks this listener's own origin.
@@ -55,6 +55,21 @@ fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, club
             call.requireAdmin(admins, sessions)
             call.respond(withContext(Dispatchers.IO) { accounts.listUsers() })
         }
+        get("/accounts") {
+            call.requireAdmin(admins, sessions)
+            call.respond(withContext(Dispatchers.IO) { access.directory() })
+        }
+        get("/activities") {
+            call.requireAdmin(admins, sessions)
+            call.respond(withContext(Dispatchers.IO) { access.activities() })
+        }
+        patch("/users/{userId}/status") {
+            val admin = call.requireAdmin(admins, sessions)
+            val id = call.positiveId("userId")
+            val request = call.receiveJson<AccountStatusChange>()
+            withContext(Dispatchers.IO) { access.changeStatus(admin.id, id, request) }
+            call.respond(HttpStatusCode.NoContent)
+        }
         get("/clubs") {
             call.requireAdmin(admins, sessions)
             call.respond(withContext(Dispatchers.IO) { clubs.listClubs() })
@@ -81,7 +96,8 @@ fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, club
             val userId = call.positiveId("userId")
             val role = ClubRole.entries.find { it.name == call.parameters["role"] }
                 ?: throw ApiException(HttpStatusCode.BadRequest, "Invalid role.")
-            withContext(Dispatchers.IO) { clubs.revoke(admin.id, clubId, userId, role) }
+            val reason = call.receiveJson<ReasonRequest>().reason
+            withContext(Dispatchers.IO) { clubs.revoke(admin.id, clubId, userId, role, reason) }
             call.respond(HttpStatusCode.NoContent)
         }
         patch("/clubs/{clubId}/status") {

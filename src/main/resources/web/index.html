@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus Club · Southwest Jiaotong University</title>
+  <meta name="theme-color" content="#202120">
+  <link rel="manifest" href="/assets/site.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/club-icon-192.png">
   <link rel="icon" href="/assets/swjtu-emblem.png">
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/experience.css">
@@ -46,14 +49,27 @@
       </div>
     </section>
     <section id="dashboard" hidden>
+      <section id="unread-panel" class="notice-panel" aria-labelledby="unread-heading" hidden>
+        <h2 id="unread-heading">Updates</h2><div id="unread-list"></div>
+      </section>
       <section id="published-view">
         <div class="view-heading"><h1 tabindex="-1">Discover activities</h1></div>
+        <form id="discovery-filters" class="filter-bar" role="search">
+          <label>Search activities<input id="search-activities" type="search" placeholder="Activity, club or venue"></label>
+          <label>Activity date<input id="filter-date" type="date"></label>
+          <button class="secondary compact" type="reset">Clear filters</button>
+        </form>
         <div class="listing-heading"><h2>Coming up</h2><span id="activity-count" class="muted"></span></div>
         <div id="activity-list" class="published-list"></div>
       </section>
       <section id="clubs-view" hidden>
         <div id="my-clubs-overview">
           <div class="view-heading"><h1 tabindex="-1">My clubs</h1></div>
+          <section id="all-reviews" hidden>
+            <div class="section-heading"><h2>Pending reviews</h2><label>Sort by <select id="queue-sort"><option value="oldest">Oldest submission</option><option value="deadline">Nearest deadline</option></select></label></div>
+            <div id="all-review-list" class="club-list"></div>
+            <button id="review-history" class="secondary compact" type="button">Review history</button>
+          </section>
           <div class="listing-heading"><h2>Clubs you manage</h2><span id="club-count" class="muted"></span></div>
           <div id="club-list" class="club-list"></div>
         </div>
@@ -67,10 +83,12 @@
       <section id="mine-view" hidden>
         <div class="view-heading"><h1 tabindex="-1">My activities</h1></div>
         <div id="mine-list" class="published-list"></div>
+        <section id="past-bookings" hidden><h2>Booking history</h2><div id="past-list" class="published-list"></div></section>
         <div id="mine-empty" class="empty" hidden><h3>No registered activities yet</h3><button id="browse-activities" class="secondary" type="button">Browse activities</button></div>
       </section>
       <section id="profile-view" hidden>
         <div class="view-heading"><h1 tabindex="-1">My profile</h1></div>
+        <details id="notice-history"><summary>Notification history</summary><div id="notice-archive"></div></details>
         <div class="profile-grid"><section class="panel"><h3>Account details</h3><dl id="profile-details" class="profile-details"></dl></section><section class="panel"><h3>Club roles</h3><div id="profile-roles"></div></section></div>
       </section>
     </section>
@@ -81,9 +99,9 @@
         <label for="activity-club">Club</label><select id="activity-club" name="clubId" required></select>
         <label for="activity-title">Title</label><input id="activity-title" name="title" maxlength="120" required>
         <label for="activity-description">Description</label><textarea id="activity-description" name="description" rows="3" maxlength="5000" required></textarea>
-        <div class="form-grid"><div><label for="activity-location">Location</label><input id="activity-location" name="location" maxlength="200" required></div><div><label for="activity-capacity">Maximum participants</label><input id="activity-capacity" name="capacity" type="number" min="1" max="10000" step="1" required></div></div>
-        <label for="activity-requirements">Participation requirements <span class="muted">(optional)</span></label><textarea id="activity-requirements" name="requirements" rows="2" maxlength="2000"></textarea>
-        <div class="schedule-rules"><strong>Time checks</strong><p>Registration opens → registration closes → activity starts → activity ends. Each time must be later than the previous one.</p><p>Drafts can be saved with past dates. Submission and approval require a registration deadline that has not passed.</p></div>
+        <div class="form-grid"><div><label for="activity-location">Location</label><input id="activity-location" name="location" maxlength="200" required></div><div><label for="activity-capacity">Maximum participants</label><input id="activity-capacity" name="capacity" type="number" value="30" min="1" max="10000" step="1" required></div></div>
+        <label for="activity-requirements">Participation requirements</label><textarea id="activity-requirements" name="requirements" rows="2" placeholder="Write None if everyone can attend" maxlength="2000"></textarea>
+        <div class="schedule-rules"><strong>Time checks</strong><p>Registration opens → registration closes → activity starts → activity ends. Each time must be later than the previous one.</p><p>Drafts can be saved with past dates. For a new activity, the registration deadline must still be in the future at approval.</p></div>
         <p id="timezone-note" class="small muted"></p>
         <div class="form-grid schedule-grid">
           <fieldset class="schedule-field"><legend>Registration opens</legend>

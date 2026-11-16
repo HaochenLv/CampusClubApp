@@ -17,6 +17,16 @@
     <section id="dashboard" hidden>
       <div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>Club management</h1><p class="muted">Create a club. Assign its organisers and reviewers.</p></div><div class="actions"><button id="refresh" class="secondary">Refresh</button><button id="new-club" class="primary">+ New club</button></div></div>
       <div class="admin-layout"><section><div class="section-heading"><h2>All clubs</h2><span id="club-count" class="muted"></span></div><div id="club-list" class="club-list"></div></section><section id="club-detail" class="panel" tabindex="-1"><p class="muted">Select a club to manage access.</p></section></div>
+      <details id="directory" class="audit"><summary>Account directory</summary>
+        <form id="directory-filters" class="filter-bar" role="search">
+          <label>Name or campus number<input id="account-query" type="search"></label>
+          <label>Role<select id="role-filter"><option value="">All roles</option><option value="ORGANISER">Organiser</option><option value="REVIEWER">Reviewer</option></select></label>
+          <label>Club<select id="club-filter"><option value="">All clubs</option></select></label>
+          <label>Status<select id="status-filter"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option></select></label>
+          <button type="reset" class="secondary compact">Clear filters</button>
+        </form><div id="account-list" class="club-list"></div>
+      </details>
+      <details class="audit"><summary>Activity overview</summary><div id="admin-activities"></div></details>
       <details class="audit"><summary>Recent administrator activity</summary><button id="load-audit" class="secondary compact">Load activity</button><div id="audit-list"></div></details>
     </section>
     <dialog id="create-dialog" aria-labelledby="create-title">

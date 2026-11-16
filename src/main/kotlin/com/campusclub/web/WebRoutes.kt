@@ -12,6 +12,11 @@ fun Route.webRoutes(admin: Boolean) {
     val html = checkNotNull(object {}.javaClass.getResource("/web/$page")).readText()
     // Only explicit entry pages are served; API misses must remain 404s.
     get(if (admin) "/admin/" else "/") { call.respondText(html, ContentType.Text.Html) }
+    if (!admin) {
+        get("/activities/{id}") { call.respondText(html, ContentType.Text.Html) }
+        val worker = checkNotNull(object {}.javaClass.getResource("/web/sw.js")).readText()
+        get("/sw.js") { call.respondText(worker, ContentType.Application.JavaScript) }
+    }
     if (admin) {
         get("/") { call.respondRedirect("/admin/") }
         get("/admin") { call.respondRedirect("/admin/") }

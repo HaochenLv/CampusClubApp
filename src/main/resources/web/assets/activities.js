@@ -1,14 +1,15 @@
-import { $, api, node, notice, report, busy, button, empty, confirmAction, closeAccountMenu } from './common.js';
+import { $, api, node, notice, report, busy, button, empty, confirmAction, confirmReason, closeAccountMenu } from './common.js';
 
 const times = ['registrationOpensAt', 'registrationClosesAt', 'startsAt', 'endsAt'];
 const timeIds = ['registration-opens', 'registration-closes', 'activity-starts', 'activity-ends'];
 let memberships = [], activeView = 'published', draft = null, reviewing = null, reloadAll;
 let selectedClub = null, publishedActivities = [], managedActivities = [], pendingReviews = [];
+let openedActivityLink = false;
 let currentUser = null, registrationAvailability = new Map(), myRegistrations = [];
 let loadRevision = 0, sessionRevision = 0;
 const pendingRegistrations = new Set();
-const statusLabel = status => ({ DRAFT:'Draft', PENDING_REVIEW:'Pending review', CHANGES_REQUESTED:'Changes requested', REJECTED:'Rejected', APPROVED:'Approved' })[status];
-const dateText = value => new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short' }).format(new Date(value));
+const statusLabel = status => ({ DRAFT:'Draft', PENDING_REVIEW:'Pending review', CHANGES_REQUESTED:'Changes requested', REJECTED:'Rejected', APPROVED:'Approved', INVALIDATED:'Closed' })[status];
+const dateText = value => value ? new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short' }).format(new Date(value)) : 'Not set';
 const viewIds = ['published', 'clubs', 'mine', 'profile'];
 
 function showView(view, focusHeading = false) {
@@ -22,7 +23,11 @@ function showView(view, focusHeading = false) {
   if (focusHeading) $(`${view}-view`).querySelector('h1')?.focus({preventScroll:true});
 }
 export function resetActivityViews() {
+  openedActivityLink = false;
   memberships = []; draft = null; reviewing = null;
+  $('discovery-filters').reset(); $('notice-history').open = false;
+  $('unread-panel').hidden = true;
+  ['unread-list','notice-archive','past-list','all-review-list','activity-detail-content'].forEach(id => $(id).replaceChildren());
   selectedClub = null; publishedActivities = []; managedActivities = []; pendingReviews = [];
   currentUser = null; registrationAvailability = new Map(); myRegistrations = [];
   pendingRegistrations.clear(); loadRevision++; sessionRevision++;
@@ -39,27 +44,55 @@ export async function loadActivityViews(roles, user) {
   const revision = ++loadRevision;
   const organise = roles.some(role => role.role === 'ORGANISER');
   const review = roles.some(role => role.role === 'REVIEWER');
-  const [published, managed, pending, availability, registrations] = await Promise.all([
+  const [published, managed, pending, availability, registrations, notices] = await Promise.all([
     api('/api/v1/activities'), organise ? api('/api/v1/activities/managed') : [], review ? api('/api/v1/reviews/pending') : [],
-    api('/api/v1/registrations/availability'), api('/api/v1/registrations/me'),
+    api('/api/v1/registrations/availability'), api('/api/v1/registrations/me'), api('/api/v1/notifications/me?history=true'),
   ]);
   // A slower response must not replace newer data or a different account's list.
   if (revision !== loadRevision || currentUser?.id !== user.id) return;
   publishedActivities = published; managedActivities = managed; pendingReviews = pending;
   registrationAvailability = new Map(availability.map(item => [item.activityId, item]));
   myRegistrations = registrations;
+  renderNotices(notices);
   if (selectedClub && !roles.some(role => role.clubId === selectedClub.id)) {
     selectedClub = null;
     $('activity-dialog').close(); $('activity-detail-dialog').close();
   }
   renderClubWorkspace(); renderParticipation(); showView(activeView);
+  const link = location.pathname.match(/^\/activities\/(\d+)\/?$/);
+  if (link && !openedActivityLink) {
+    let activity = published.find(item => String(item.id) === link[1]);
+    let unavailable;
+    if (!activity) {
+      try { activity = await api(`/api/v1/activities/${link[1]}`); }
+      catch (error) {
+        if (error.status !== 404 && error.status !== 410) throw error;
+        unavailable = error;
+      }
+      if (revision !== loadRevision || currentUser?.id !== user.id) return;
+    }
+    openedActivityLink = true;
+    if (activity) {
+      const {row, content} = eventCard(activity), state = registrationAvailability.get(activity.id);
+      const title = activity.details.title;
+      if (state) content.append(node('p', `${state.registeredCount} / ${activity.details.capacity} registered · ${state.remainingPlaces} places left`));
+      if (state?.registrationId) content.append(node('p', 'Registered'));
+      else if (state?.canRegister) content.append(button('Register', async () => {
+        $('activity-detail-dialog').close(); await registerActivity(activity);
+      }, 'primary'));
+      else if (state) content.append(node('p', `Registration: ${registrationStatus(activity, state).toLowerCase().replaceAll('_',' ')}`));
+      openDetails(title, [row]);
+    } else {
+      openDetails(unavailable.status === 410 ? 'Activity cancelled' : 'Activity unavailable', [node('p', unavailable.message)]);
+    }
+  }
 }
 
 async function navigate(view) {
   if (view === 'clubs') { selectedClub = null; renderClubWorkspace(); }
   closeAccountMenu(); notice(); showView(view, true);
   // Navigating back to either list also refreshes places taken by other people.
-  if (view === 'published' || view === 'mine') await reloadAll();
+  if (view === 'published' || view === 'mine' || view === 'clubs') await reloadAll();
 }
 
 export async function openClubManagement(clubId) {
@@ -73,6 +106,8 @@ export async function openClubManagement(clubId) {
 function renderClubWorkspace() {
   $('my-clubs-overview').hidden = Boolean(selectedClub);
   $('management').hidden = !selectedClub;
+  $('all-reviews').hidden = !memberships.some(role => role.role === 'REVIEWER');
+  renderReviews(pendingReviews, 'all-review-list');
   if (!selectedClub) return;
   const roles = memberships.filter(role => role.clubId === selectedClub.id).map(role => role.role);
   $('management-name').textContent = selectedClub.name;
@@ -106,8 +141,13 @@ function eventCard(activity) {
   content.append(node('p', details.description, 'event-description'));
   const full = node('details', '', 'event-full-details');
   full.append(node('summary', 'View full details'), detailBlock(details, activity.clubName));
-  content.append(full); row.append(date, content);
+  full.append(activityLink(activity.id)); content.append(full); row.append(date, content);
   return {row, content};
+}
+function activityLink(id) {
+  const link = node('a', 'Activity link', 'small');
+  link.href = `/activities/${id}`;
+  return link;
 }
 function registrationStatus(activity, state) {
   const now = Date.now(), details = activity.details;
@@ -123,10 +163,19 @@ function renderParticipation() {
   renderMine();
 }
 function renderPublished(activities) {
-  const available = activities.filter(activity => Date.parse(activity.details.registrationClosesAt) > Date.now());
+  const keyword = $('search-activities').value.trim().toLocaleLowerCase();
+  const date = $('filter-date').value;
+  const available = activities.filter(({details, clubName}) => {
+    if (Date.parse(details.registrationClosesAt) <= Date.now()) return false;
+    if (date && localInput(details.startsAt).slice(0, 10) !== date) return false;
+    return [details.title, clubName, details.description, details.location, details.requirements]
+      .some(value => value.toLocaleLowerCase().includes(keyword));
+  });
   $('activity-count').textContent = `${available.length} ${available.length === 1 ? 'activity' : 'activities'}`;
   $('activity-list').replaceChildren();
-  if (!available.length) $('activity-list').append(empty('No upcoming activities yet', 'Check back for upcoming activities.'));
+  if (!available.length) $('activity-list').append(keyword || date
+    ? empty('No matching activities', 'Change the search or clear the filters.')
+    : empty('No upcoming activities yet', 'Check back for upcoming activities.'));
   available.forEach(activity => {
     const {row, content} = eventCard(activity);
     const state = registrationAvailability.get(activity.id), status = registrationStatus(activity, state);
@@ -135,6 +184,7 @@ function renderPublished(activities) {
     const count = node('p', '', 'registration-count');
     count.append(node('strong', `${state?.registeredCount ?? '—'} / ${activity.details.capacity}`), document.createTextNode(' registered'));
     summary.append(count);
+    if (state) summary.append(node('p', `${state.remainingPlaces} places left`, 'small muted'));
     if (status === 'NOT_OPEN') summary.append(node('p', `Opens ${dateText(activity.details.registrationOpensAt)}`, 'registration-deadline'));
     else summary.append(node('p', `Closes ${dateText(activity.details.registrationClosesAt)}`, 'registration-deadline'));
     const actions = node('div', '', 'registration-actions');
@@ -153,12 +203,22 @@ function renderPublished(activities) {
 }
 function renderMine() {
   $('mine-list').replaceChildren();
-  $('mine-empty').hidden = myRegistrations.length > 0;
-  myRegistrations.forEach(registration => {
+  $('past-list').replaceChildren();
+  const active = myRegistrations.filter(item => !item.status || item.status === 'REGISTERED');
+  const past = myRegistrations.filter(item => item.status && item.status !== 'REGISTERED');
+  $('mine-empty').hidden = active.length > 0 || past.length > 0;
+  $('past-bookings').hidden = past.length === 0;
+  past.forEach(item => {
+    const {row, content} = eventCard(item.activity);
+    const message = item.status === 'CANCELLED' ? `Cancelled · ${item.cancelReason}` : `Round ${item.round || 1} ended · Register again to take part.`;
+    content.append(node('p', message, 'review-feedback'));
+    $('past-list').append(row);
+  });
+  active.forEach(registration => {
     const {row, content} = eventCard(registration.activity);
     const bar = node('div', '', 'registration-bar');
     const summary = node('div', '', 'registration-summary');
-    summary.append(node('span', 'Registered', 'registration-badge'));
+    summary.append(node('span', Date.now() >= Date.parse(registration.activity.details.endsAt) ? 'Registered · Activity completed' : 'Registered', 'registration-badge'));
     if (!canWithdraw(registration)) summary.append(node('p', 'Registration closed', 'registration-deadline'));
     const actions = node('div', '', 'registration-actions');
     const withdraw = button(pendingRegistrations.has(registration.activity.id) ? 'Withdrawing…' : 'Withdraw', () => withdrawRegistration(registration));
@@ -169,7 +229,8 @@ function renderMine() {
 }
 function rememberRegistration(registration) {
   const activity = registration.activity, previous = registrationAvailability.get(activity.id);
-  myRegistrations = [registration, ...myRegistrations.filter(item => item.activity.id !== activity.id)];
+  myRegistrations = [registration, ...myRegistrations.filter(item => item.id !== registration.id)]
+    .sort((a,b) => Date.parse(a.activity.details.startsAt) - Date.parse(b.activity.details.startsAt));
   const registeredCount = (previous?.registeredCount ?? 0) + (previous?.registrationId == null ? 1 : 0);
   const remainingPlaces = Math.max(0, activity.details.capacity - registeredCount);
   registrationAvailability.set(activity.id, {
@@ -220,7 +281,7 @@ async function registerActivity(activity) {
   if (!state?.canRegister || registrationStatus(activity, state) !== 'OPEN') {
     await reloadAll(); notice('Registration is not available for this activity.'); return;
   }
-  await changeRegistration(activity.id, () => api(`/api/v1/activities/${activity.id}/registrations`, 'POST'), rememberRegistration, 'Registered.');
+  await changeRegistration(activity.id, () => api(`/api/v1/activities/${activity.id}/registrations?version=${activity.versionId}`, 'POST'), rememberRegistration, 'Registered.');
 }
 async function withdrawRegistration(registration) {
   if (!canWithdraw(registration)) {
@@ -237,6 +298,28 @@ function renderManaged(activities) {
     content.append(node('p', `Version ${version.versionNumber}`, 'small muted'));
     if (version.review) content.append(node('p', `Reviewer feedback: ${version.review.comment || 'Approved.'}`, 'review-feedback'));
     const actions = node('div', '', 'actions activity-actions');
+    const published = activity.versions.find(item => item.id === activity.publishedVersionId);
+    if (activity.cancelReason) content.append(node('p', `Cancelled · ${activity.cancelReason}`, 'review-feedback'));
+    if (version.invalidReason) content.append(node('p', version.invalidReason, 'review-feedback'));
+    if (published) {
+      actions.append(activityLink(activity.id));
+      actions.append(button('Participant list', () => showRoster(activity.id, published.details.title)));
+      if (!activity.cancelReason && Date.parse(published.details.endsAt) > Date.now()) {
+        if (['APPROVED','REJECTED','INVALIDATED'].includes(version.status) && Date.parse(published.details.startsAt) > Date.now()) {
+          actions.append(button('Propose changes', async () => {
+            const next = await api(`/api/v1/activities/${activity.id}/edits`, 'POST');
+            await reloadAll(); openDraft(next);
+          }));
+        }
+        actions.append(button('Cancel activity', async () => {
+          const reason = await confirmReason('Cancel activity', 'Registration will close. Booked students will see your reason.',
+            {confirmText:published.details.title, maxLength:2000, confirmLabel:'Cancel activity'});
+          if (!reason) return;
+          await api(`/api/v1/activities/${activity.id}/cancel`, 'POST', {title:published.details.title, versionId:published.id, reason});
+          await reloadAll(); notice('Activity cancelled.');
+        }));
+      }
+    }
     if (version.status === 'DRAFT') {
       actions.append(button('Edit draft', async () => openDraft(await api(`/api/v1/activities/${activity.id}/workspace`))));
       actions.append(button('Submit for review', async () => {
@@ -245,38 +328,101 @@ function renderManaged(activities) {
         await reloadAll(); showView('clubs'); notice('Activity submitted. It is now waiting for a reviewer.');
       }, 'primary compact'));
     }
-    if (version.status === 'CHANGES_REQUESTED') actions.append(button('Revise activity', async () => {
+    if (!activity.cancelReason && (version.status === 'CHANGES_REQUESTED' || (version.status === 'INVALIDATED' && !published))) actions.append(button('Revise activity', async () => {
       const next = await api(`/api/v1/activities/${activity.id}/revisions`, 'POST');
       await reloadAll(); showView('clubs'); openDraft(next);
       notice('A new draft was created. The previous version and reviewer feedback are preserved.');
     }));
     actions.append(button('View history', async () => {
       const fresh = await api(`/api/v1/activities/${activity.id}/workspace`);
-      const blocks = fresh.versions.map(version => {
-        const block = node('section', '', 'version-history');
-        block.append(node('h3', `Version ${version.versionNumber} · ${statusLabel(version.status)}`), detailBlock(version.details, fresh.clubName));
-        if (version.submittedAt) block.append(node('p', `Submitted ${dateText(version.submittedAt)}`, 'small muted'));
-        if (version.review) block.append(node('p', `Reviewed ${dateText(version.review.reviewedAt)} · ${version.review.comment || 'Approved.'}`, 'review-feedback'));
-        return block;
-      });
+      const blocks = fresh.versions.map(version => versionHistoryBlock(version, fresh.clubName));
       openDetails('Version history', blocks);
     }));
     row.append(actions); $('organise-list').append(row);
   });
 }
-function renderReviews(items) {
-  $('review-count').textContent = `${items.length} pending`;
-  $('review-list').replaceChildren();
-  if (!items.length) $('review-list').append(empty('You are all caught up', 'Submitted activities from your assigned clubs will appear here.'));
-  items.forEach(item => {
+function versionHistoryBlock(version, clubName) {
+  const block = node('section', '', 'version-history');
+  block.append(node('h3', `${version.details.title} · Version ${version.versionNumber} · ${statusLabel(version.status)}`),
+    detailBlock(version.details, clubName));
+  if (version.submittedAt) block.append(node('p', `Submitted ${dateText(version.submittedAt)}`, 'small muted'));
+  if (version.invalidReason) block.append(node('p', version.invalidReason, 'review-feedback'));
+  if (version.review) {
+    const {reviewerName, reviewedAt, comment} = version.review;
+    block.append(node('p', `Reviewed by ${reviewerName} · ${dateText(reviewedAt)}`, 'small muted'));
+    if (comment) block.append(node('p', comment, 'review-feedback'));
+  }
+  return block;
+}
+
+async function showReviewHistory() {
+  const entries = await api('/api/v1/reviews/history');
+  const blocks = entries.map(({version,clubName}) => versionHistoryBlock(version,clubName));
+  openDetails('Review history', blocks.length ? blocks : [node('p', 'No reviews recorded for your clubs yet.')]);
+}
+
+async function showRoster(id, title) {
+  const roster = await api(`/api/v1/activities/${id}/participants`);
+  const list = node('ul', '', 'participant-list');
+  roster.participants.forEach(person => list.append(node('li', `${person.name} · ${person.campusNumber}`)));
+  const summary = node('p', `${roster.participants.length} registered · ${roster.capacity} places`);
+  openDetails(`Participants · ${title}`, [summary, list, button('Refresh list', () => showRoster(id, title))]);
+}
+
+function renderNotices(notices) {
+  const unread = notices.filter(item => !item.acknowledgedAt);
+  $('unread-panel').hidden = unread.length === 0;
+  const card = (item, acknowledge) => {
+    const row = node('article', '', 'update-row');
+    row.append(node('p', item.message), node('small', dateText(item.createdAt), 'muted'));
+    if (acknowledge) row.append(button('I understand', async () => {
+      await api(`/api/v1/notifications/${item.id}/acknowledge`, 'POST');
+      await reloadAll();
+    }));
+    else if (item.acknowledgedAt) row.append(node('small', 'Acknowledged', 'muted'));
+    return row;
+  };
+  $('unread-list').replaceChildren(...unread.map(item => card(item, true)));
+  $('notice-archive').replaceChildren(...notices.map(item => card(item, false)));
+  if (!notices.length) $('notice-archive').append(node('p', 'No notifications yet.'));
+}
+
+function compareVersions(current, previous, heading) {
+  const section = node('section', '', 'version-history');
+  section.append(node('h3', heading));
+  const changeList = node('dl', '', 'field-differences');
+  const labels = {title:'Title',description:'Description',location:'Venue',requirements:'Requirements',capacity:'Capacity',
+    registrationOpensAt:'Registration opens',registrationClosesAt:'Registration closes',startsAt:'Starts',endsAt:'Ends'};
+  for (const [key, label] of Object.entries(labels)) {
+    const before = previous.details[key], after = current.details[key];
+    if (before === after) continue;
+    const display = value => times.includes(key) ? dateText(value) : String(value || 'None');
+    changeList.append(node('dt', label), node('dd', `${display(before)} → ${display(after)}`));
+  }
+  section.append(changeList.children.length ? changeList : node('p', 'No fields changed.'));
+  if (previous.review) section.append(node('p', `Previous decision: ${statusLabel(previous.status)} · ${previous.review.comment || 'No comment'}`));
+  return section;
+}
+
+function renderReviews(items, listId = 'review-list') {
+  if (listId === 'review-list') $('review-count').textContent = `${items.length} pending`;
+  const list = $(listId);
+  list.replaceChildren();
+  if (!items.length) list.append(empty('You are all caught up', 'There are no pending submissions.'));
+  const sortTime = item => Date.parse($('queue-sort').value === 'deadline' ? item.version.details.registrationClosesAt : item.version.submittedAt);
+  [...items].sort((a,b) => sortTime(a) - sortTime(b) || a.version.id - b.version.id).forEach(item => {
     const {row, content} = activityRow(item.version.details, item.clubName, 'PENDING_REVIEW');
-    content.append(node('p', `Version ${item.version.versionNumber}`, 'small muted'));
-    row.append(button('Review activity', async () => {
-      openDetails(item.version.details.title, [detailBlock(item.version.details, item.clubName)]);
+    content.append(node('p', `Version ${item.version.versionNumber} · Submitted ${dateText(item.version.submittedAt)} · Registration closes ${dateText(item.version.details.registrationClosesAt)}`, 'small muted'));
+    row.append(button('Review activity', () => {
+      const blocks = [detailBlock(item.version.details, item.clubName)];
+      if (item.previous) blocks.push(compareVersions(item.version, item.previous, `Changes since version ${item.previous.versionNumber}`));
+      if (item.published && item.published.id !== item.previous?.id)
+        blocks.push(compareVersions(item.version, item.published, 'Changes from the published version'));
+      openDetails(item.version.details.title, blocks);
       reviewing = item;
       $('review-form').reset(); $('review-comment').required = false; $('review-form').hidden = false;
     }, 'primary compact'));
-    $('review-list').append(row);
+    list.append(row);
   });
 }
 function detailBlock(details, clubName) {
@@ -295,7 +441,7 @@ function openDetails(title, blocks) {
   $('activity-detail-title').textContent = title;
   $('activity-detail-content').replaceChildren(...blocks);
   $('review-form').hidden = true; $('review-error').hidden = true;
-  $('activity-detail-dialog').showModal();
+  if (!$('activity-detail-dialog').open) $('activity-detail-dialog').showModal();
 }
 function localInput(iso) {
   const date = new Date(iso), pad = value => String(value).padStart(2, '0');
@@ -323,6 +469,7 @@ function openDraft(workspace = null) {
     $('activity-club').value = String(workspace.clubId);
     ['title', 'description', 'location', 'requirements', 'capacity'].forEach(key => $(`activity-${key}`).value = version.details[key]);
     times.forEach((key,index) => {
+      if (!version.details[key]) return;
       const [date, time] = localInput(version.details[key]).split('T');
       const [hour, minute] = time.split(':');
       $(`${timeIds[index]}-date`).value = date;
@@ -339,6 +486,12 @@ function dialogError(error, id, dialog) {
 }
 export function configureActivities(refreshDashboard) {
   reloadAll = refreshDashboard;
+  $('discovery-filters').addEventListener('submit', event => event.preventDefault());
+  $('discovery-filters').addEventListener('input', () => renderPublished(publishedActivities));
+  $('discovery-filters').addEventListener('reset', () => queueMicrotask(() => renderPublished(publishedActivities)));
+  $('queue-sort').addEventListener('change', renderClubWorkspace);
+  $('review-history').addEventListener('click', event => busy(event.currentTarget, showReviewHistory));
+  document.addEventListener('campus-signed-out', resetActivityViews);
   timeIds.forEach(id => {
     [['hour', 24, 'HH'], ['minute', 60, 'MM']].forEach(([part, count, placeholder]) => {
       const select = $(`${id}-${part}`);
@@ -368,6 +521,12 @@ export function configureActivities(refreshDashboard) {
     if (form.getAttribute('aria-busy') === 'true') return;
     const submitForReview = event.submitter?.value === 'submit';
     $('activity-error').hidden = true; $('activity-save-status').hidden = true;
+    for (const id of ['activity-requirements','activity-description','activity-location']) $(id).required = submitForReview;
+    for (const id of timeIds) {
+      const fields = ['date','hour','minute'].map(part => $(`${id}-${part}`));
+      const required = submitForReview || fields.some(field => field.value);
+      fields.forEach(field => field.required = required);
+    }
     if (!form.checkValidity()) {
       const field = form.querySelector('input:invalid, select:invalid, textarea:invalid');
       const label = field.getAttribute('aria-label') || field.labels[0].textContent;
@@ -384,15 +543,16 @@ export function configureActivities(refreshDashboard) {
     try {
       const details = Object.fromEntries(['title','description','location','requirements'].map(key => [key,formData[key]]));
       details.capacity = Number(formData.capacity);
-      times.forEach((key, index) => details[key] = readTime(timeIds[index]));
-      if (!times.every((key, index) => index === 0 || Date.parse(details[times[index-1]]) < Date.parse(details[key]))) {
+      times.forEach((key, index) => details[key] = $(`${timeIds[index]}-date`).value ? readTime(timeIds[index]) : '');
+      const enteredTimes = times.map(key => details[key]).filter(Boolean).map(Date.parse);
+      if (enteredTimes.some((value, index) => index > 0 && enteredTimes[index-1] >= value)) {
         throw new Error('Times must follow this order: registration opens → registration closes → activity starts → activity ends.');
       }
       // Keep the saved ID and revision, including when submission fails, so retry edits this draft.
       if (draft) {
         const version = draft.versions[0];
-        draft = await api(`/api/v1/activities/${draft.id}/draft`, 'PUT', {versionId:version.id, revision:version.revision, details});
-      } else draft = await api('/api/v1/activities', 'POST', {clubId, details});
+        draft = await api(`/api/v1/activities/${draft.id}/draft`, 'PUT', {versionId:version.id, revision:version.revision, details, allowIncomplete:!submitForReview});
+      } else draft = await api('/api/v1/activities', 'POST', {clubId, details, allowIncomplete:!submitForReview});
       saved = true;
       $('activity-club').disabled = true;
       $('activity-form-title').textContent = `Edit draft · version ${draft.versions[0].versionNumber}`;

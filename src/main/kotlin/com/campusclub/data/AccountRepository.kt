@@ -107,14 +107,14 @@ class AccountRepository(databasePath: Path) {
         accountType = AccountType.valueOf(getString("account_type")),
         campusNumber = getString("campus_number"),
         fullName = getString("full_name"),
-        status = getString("status"),
+        status = getString("status"), sessionEpoch = getLong("session_epoch"),
     )
 
     private data class DemoAccount(val type: AccountType, val number: String, val legacyNumber: String, val name: String, val password: String)
 
     private companion object {
         const val ACCOUNT_QUERY = """
-            SELECT u.id, i.account_type, i.campus_number, i.full_name, i.password_hash, u.status
+            SELECT u.id, i.account_type, i.campus_number, i.full_name, i.password_hash, u.status, u.session_epoch
             FROM app_users u JOIN university_identities i ON i.id = u.identity_id
         """
     }

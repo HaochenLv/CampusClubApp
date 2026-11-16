@@ -1,5 +1,7 @@
 # Student registration
 
+This page records the original milestone. See the [current LAN acceptance record](LAN_Acceptance.md) for later changes.
+
 ## User flow
 
 Discover shows each approved activity's current participant count and registration

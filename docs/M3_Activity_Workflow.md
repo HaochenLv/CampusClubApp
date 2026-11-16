@@ -1,5 +1,7 @@
 # M3 — Activity drafts, review, and publication
 
+This page records the original milestone. See the [current LAN acceptance record](LAN_Acceptance.md) for later changes.
+
 ## Scope
 
 This increment delivers one complete workflow: an organiser drafts and submits an

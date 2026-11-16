@@ -20,6 +20,7 @@ data class UserProfile(
     val campusNumber: String,
     val fullName: String,
     val status: String,
+    @kotlinx.serialization.Transient val sessionEpoch: Long = 0,
 )
 
 @Serializable

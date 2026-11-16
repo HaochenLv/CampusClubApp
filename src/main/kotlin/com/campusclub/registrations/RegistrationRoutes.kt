@@ -29,7 +29,11 @@ fun Route.registrationRoutes(accounts: AccountRepository, registrations: Registr
             call.requireLocalOrigin(8080)
             val user = call.requireUser(accounts, sessions)
             val id = call.positiveId("activityId")
-            val result = withContext(Dispatchers.IO) { registrations.register(user.id, id) }
+            val expected = call.request.queryParameters["version"]?.let {
+                it.toLongOrNull()?.takeIf { value -> value > 0 }
+                    ?: throw com.campusclub.http.ApiException(HttpStatusCode.BadRequest, "Invalid activity version.")
+            }
+            val result = withContext(Dispatchers.IO) { registrations.register(user.id, id, expected) }
             call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.OK, result.registration)
         }
         post("/registrations/{registrationId}/withdraw") {

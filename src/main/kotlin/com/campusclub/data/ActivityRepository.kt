@@ -10,7 +10,7 @@ import java.time.Instant
 class ActivityRepository(private val database: Database, private val clock: Clock = Clock.systemUTC()) {
     fun create(userId: Long, request: CreateActivityRequest): ActivityWorkspace = database.transaction { connection ->
         connection.requireRole(userId, request.clubId, "ORGANISER")
-        val details = request.details.validated()
+        val details = request.details.validated(request.allowIncomplete)
         connection.prepareStatement("INSERT INTO activities (club_id, created_by) VALUES (?, ?)").use {
             it.setLong(1, request.clubId); it.setLong(2, userId); it.executeUpdate()
         }
@@ -42,7 +42,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         val activity = connection.activity(id)
         connection.requireRole(userId, activity.clubId, "ORGANISER")
         connection.requireDraft(id, request.versionId, request.revision)
-        val details = request.details.validated()
+        val details = request.details.validated(request.allowIncomplete)
         connection.prepareStatement(
             """UPDATE activity_versions SET title=?, description=?, location=?, requirements=?, capacity=?,
                 registration_opens_at=?, registration_closes_at=?, starts_at=?, ends_at=?, revision=revision+1 WHERE id=?""",
@@ -56,7 +56,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         val activity = connection.activity(id)
         connection.requireRole(userId, activity.clubId, "ORGANISER")
         val version = connection.requireDraft(id, request.versionId, request.revision)
-        requireUsableDates(version.details)
+        requireUsableDates(version.details, connection.publishedVersion(activity))
         connection.prepareStatement("UPDATE activity_versions SET review_status='PENDING_REVIEW', revision=revision+1, submitted_at=? WHERE id=?").use {
             it.setString(1, clock.instant().toString()); it.setLong(2, version.id); it.executeUpdate()
         }
@@ -67,12 +67,57 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         val activity = connection.activity(id)
         connection.requireRole(userId, activity.clubId, "ORGANISER")
         val previous = connection.versions(id).first()
-        if (previous.status != ReviewStatus.CHANGES_REQUESTED || activity.publishedVersionId != null) {
-            throw ActivityException(ActivityFailure.CONFLICT, "Only an activity returned for changes can be revised in this milestone.")
+        if (previous.status !in setOf(ReviewStatus.CHANGES_REQUESTED, ReviewStatus.INVALIDATED) || activity.cancelReason != null) {
+            throw ActivityException(ActivityFailure.CONFLICT, "Choose a returned or closed submission from an active activity to create a new draft.")
         }
         // Copy into a new draft instead of changing the teacher's reviewed snapshot.
         connection.insertDraft(id, previous.versionNumber + 1, userId, previous.details)
         connection.workspace(id)
+    }
+
+    fun proposeEdit(userId: Long, id: Long): ActivityWorkspace = database.transaction { db ->
+        val activity = db.activity(id)
+        db.requireRole(userId, activity.clubId, "ORGANISER")
+        val published = db.publishedVersion(activity)
+            ?: throw ActivityException(ActivityFailure.CONFLICT, "Publish the activity before proposing an edit.")
+        val latest = db.versions(id).first()
+        if (activity.cancelReason != null || !Instant.parse(published.details.startsAt).isAfter(clock.instant())) {
+            throw ActivityException(ActivityFailure.CONFLICT, "This activity cannot be edited after cancellation or its start.")
+        }
+        if (latest.status in setOf(ReviewStatus.DRAFT, ReviewStatus.PENDING_REVIEW, ReviewStatus.CHANGES_REQUESTED)) {
+            throw ActivityException(ActivityFailure.CONFLICT, "Finish the existing revision first.")
+        }
+        db.insertDraft(id, latest.versionNumber + 1, userId, published.details)
+        db.workspace(id)
+    }
+
+    fun cancel(userId: Long, id: Long, request: CancelRequest) = database.transaction { db ->
+        val activity = db.activity(id)
+        db.requireRole(userId, activity.clubId, "ORGANISER")
+        val published = db.publishedVersion(activity)
+            ?: throw ActivityException(ActivityFailure.CONFLICT, "This activity has not been published.")
+        if (published.id != request.versionId || published.details.title != request.title.trim())
+            throw ActivityException(ActivityFailure.CONFLICT, "Confirm the current published activity name and version.")
+        if (!Instant.parse(published.details.endsAt).isAfter(clock.instant()))
+            throw ActivityException(ActivityFailure.CONFLICT, "This activity has already ended.")
+        val reason = request.reason.trim()
+        if (reason.length !in 1..2000) throw ActivityException(ActivityFailure.INVALID_INPUT, "Give a cancellation reason (1–2000 characters).")
+        db.cancelPublished(id, published.details.title, reason, "USER:$userId", clock.instant(), database.mailRecipients)
+    }
+
+    fun roster(userId: Long, id: Long): Roster = database.read { db ->
+        val activity = db.activity(id)
+        db.requireRole(userId, activity.clubId, "ORGANISER")
+        val published = db.publishedVersion(activity) ?: throw ActivityException(ActivityFailure.CONFLICT, "Activity is not published.")
+        val people = db.prepareStatement("""SELECT i.full_name,i.campus_number FROM registrations r
+            JOIN app_users u ON u.id=r.student_id JOIN university_identities i ON i.id=u.identity_id
+            WHERE r.activity_id=? AND r.status='REGISTERED' ORDER BY i.full_name,i.campus_number""").use { s ->
+            s.setLong(1, id)
+            s.executeQuery().use { rows -> buildList {
+                while (rows.next()) add(Participant(rows.getString(1),rows.getString(2)))
+            } }
+        }
+        Roster(published.details.capacity, people)
     }
 
     fun pending(userId: Long): List<PendingReview> = database.read { connection ->
@@ -80,11 +125,30 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         connection.prepareStatement(
             """$VERSION_QUERY JOIN club_roles r ON r.club_id=a.club_id
                 WHERE r.user_id=? AND r.role='REVIEWER' AND c.status='ACTIVE'
-                AND v.review_status='PENDING_REVIEW' ORDER BY v.id""",
+                AND v.review_status='PENDING_REVIEW' AND v.invalid_reason IS NULL AND a.cancelled_at IS NULL ORDER BY v.submitted_at,v.id""",
         ).use {
             it.setLong(1, userId)
             it.executeQuery().use { rows -> buildList {
-                while (rows.next()) add(PendingReview(rows.getLong("activity_id"), rows.getLong("club_id"), rows.getString("club_name"), rows.version()))
+                while (rows.next()) {
+                    val id = rows.getLong("activity_id")
+                    val version = rows.version()
+                    // Only previously submitted snapshots are visible to reviewers.
+                    val earlier = connection.versions(id).filter { it.versionNumber < version.versionNumber && it.submittedAt != null }
+                    add(PendingReview(id, rows.getLong("club_id"), rows.getString("club_name"), version,
+                        earlier.firstOrNull(), earlier.firstOrNull { it.status == ReviewStatus.APPROVED }))
+                }
+            } }
+        }
+    }
+
+    fun reviewHistory(userId: Long): List<ReviewedSubmission> = database.read { db ->
+        db.requireActiveUser(userId)
+        db.prepareStatement("""$VERSION_QUERY JOIN club_roles r ON r.club_id=a.club_id
+            WHERE r.user_id=? AND r.role='REVIEWER' AND c.status='ACTIVE' AND d.version_id IS NOT NULL
+            ORDER BY d.reviewed_at DESC, d.id DESC""").use { statement ->
+            statement.setLong(1, userId)
+            statement.executeQuery().use { rows -> buildList {
+                while (rows.next()) add(ReviewedSubmission(rows.getLong("activity_id"),rows.getString("club_name"),rows.version()))
             } }
         }
     }
@@ -104,7 +168,9 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         if (request.comment.length > 2000 || (request.decision != ReviewOutcome.APPROVE && comment.isEmpty())) {
             throw ActivityException(ActivityFailure.INVALID_INPUT, "Give a reason when requesting changes or rejecting (at most 2000 characters).")
         }
-        if (request.decision == ReviewOutcome.APPROVE) requireUsableDates(version.details)
+        val published = connection.publishedVersion(activity)
+        if (activity.cancelReason != null) throw ActivityException(ActivityFailure.CONFLICT, "Activity is cancelled.")
+        if (request.decision == ReviewOutcome.APPROVE) requireUsableDates(version.details, published)
         val status = when (request.decision) {
             ReviewOutcome.APPROVE -> ReviewStatus.APPROVED
             ReviewOutcome.REQUEST_CHANGES -> ReviewStatus.CHANGES_REQUESTED
@@ -119,10 +185,11 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
             it.setString(1, status.name); it.setLong(2, versionId); it.executeUpdate()
         }
         if (status == ReviewStatus.APPROVED) {
-            connection.prepareStatement("UPDATE activities SET published_version_id=? WHERE id=?").use {
-                it.setLong(1, versionId); it.setLong(2, found); it.executeUpdate()
-            }
+            connection.publishVersion(found, version, published, clock.instant(), database.mailRecipients)
         }
+        val verdict = status.name.lowercase().replace('_', ' ')
+        connection.notifyUsers(connection.organisers(activity.clubId), found, "REVIEW",
+            "${version.details.title} (version ${version.versionNumber}): $verdict. $comment".trimEnd(), clock.instant(), database.mailRecipients)
         connection.versions(found).first { it.id == versionId }
     }
 
@@ -135,16 +202,27 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
     }
 
     fun published(id: Long): PublishedActivity = database.read { connection ->
-        connection.prepareStatement("$PUBLISHED_QUERY AND a.id=?").use {
+        connection.prepareStatement("$APPROVED_QUERY AND a.id=? AND (c.status='ACTIVE' OR a.cancelled_at IS NOT NULL)").use {
             it.setLong(1, id)
             it.executeQuery().use { rows ->
-                if (rows.next()) rows.published() else throw ActivityException(ActivityFailure.NOT_FOUND, "Published activity not found.")
+                if (!rows.next()) throw ActivityException(ActivityFailure.NOT_FOUND, "Published activity not found.")
+                val reason = rows.getString("cancel_reason")
+                if (reason != null) throw ActivityException(ActivityFailure.CANCELLED, "${rows.getString("title")} was cancelled. Reason: $reason")
+                rows.published()
             }
         }
     }
 
-    private fun requireUsableDates(details: ActivityDetails) {
+    private fun requireUsableDates(details: ActivityDetails, previous: ActivityVersion? = null) {
         details.validated()
+        if (details.requirements.isBlank()) throw ActivityException(ActivityFailure.INVALID_INPUT,
+            "Enter participation requirements, or write 'None' if everyone can attend.")
+        if (previous != null) {
+            if (!Instant.parse(previous.details.startsAt).isAfter(clock.instant()) || !Instant.parse(details.startsAt).isAfter(clock.instant())) {
+                throw ActivityException(ActivityFailure.CONFLICT, "An activity that has started cannot be rescheduled.")
+            }
+            if (previous.details.registrationClosesAt == details.registrationClosesAt) return
+        }
         if (!Instant.parse(details.registrationClosesAt).isAfter(clock.instant())) {
             throw ActivityException(ActivityFailure.CONFLICT, "Registration has already closed. Update the dates before submission or request changes before approval.")
         }
@@ -178,7 +256,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         if (!allowed) throw ActivityException(ActivityFailure.FORBIDDEN, "This action requires ${role.lowercase()} access to this club.")
     }
 
-    private data class ActivityRecord(val id: Long, val clubId: Long, val clubName: String, val publishedVersionId: Long?)
+    private data class ActivityRecord(val id: Long, val clubId: Long, val clubName: String, val publishedVersionId: Long?, val cancelReason: String?)
     private fun Connection.activity(id: Long): ActivityRecord = prepareStatement(
         "SELECT a.*, c.name AS club_name FROM activities a JOIN clubs c ON c.id=a.club_id WHERE a.id=?",
     ).use {
@@ -186,13 +264,16 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         it.executeQuery().use { rows ->
             if (!rows.next()) throw ActivityException(ActivityFailure.NOT_FOUND, "Activity not found.")
             val published = rows.getLong("published_version_id").let { value -> if (rows.wasNull()) null else value }
-            ActivityRecord(id, rows.getLong("club_id"), rows.getString("club_name"), published)
+            ActivityRecord(id, rows.getLong("club_id"), rows.getString("club_name"), published, rows.getString("cancel_reason"))
         }
     }
 
+    private fun Connection.publishedVersion(activity: ActivityRecord): ActivityVersion? =
+        activity.publishedVersionId?.let { publishedId -> versions(activity.id).first { it.id == publishedId } }
+
     private fun Connection.workspace(id: Long): ActivityWorkspace {
         val record = activity(id)
-        return ActivityWorkspace(id, record.clubId, record.clubName, versions(id))
+        return ActivityWorkspace(id, record.clubId, record.clubName, versions(id), record.publishedVersionId, record.cancelReason)
     }
 
     private fun Connection.versions(id: Long): List<ActivityVersion> = prepareStatement("$VERSION_QUERY WHERE a.id=? ORDER BY v.version_no DESC").use {
@@ -229,18 +310,23 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
     )
     private fun ResultSet.version(): ActivityVersion {
         val outcome = getString("decision")
-        val review = outcome?.let { ReviewDecision(getLong("reviewer_id"), ReviewOutcome.valueOf(it), getString("comment"), getString("reviewed_at")) }
-        return ActivityVersion(getLong("id"), getInt("version_no"), getInt("revision"), ReviewStatus.valueOf(getString("review_status")),
-            details(), getLong("created_by"), getString("created_at"), getString("submitted_at"), review)
+        val review = outcome?.let { ReviewDecision(getLong("reviewer_id"), ReviewOutcome.valueOf(it), getString("comment"), getString("reviewed_at"), getString("reviewer_name")) }
+        val invalid = getString("invalid_reason")
+        val status = if (invalid == null) ReviewStatus.valueOf(getString("review_status")) else ReviewStatus.INVALIDATED
+        return ActivityVersion(getLong("id"), getInt("version_no"), getInt("revision"), status,
+            details(), getLong("created_by"), getString("created_at"), getString("submitted_at"), review, invalid)
     }
     private fun ResultSet.published() = PublishedActivity(getLong("activity_id"), getLong("club_id"), getString("club_name"), getLong("id"), details())
 
     private companion object {
-        const val VERSION_QUERY = """SELECT v.*, a.club_id, c.name AS club_name, d.reviewer_id, d.decision, d.comment, d.reviewed_at
+        const val VERSION_QUERY = """SELECT v.*, a.club_id, c.name AS club_name, d.reviewer_id, d.decision, d.comment, d.reviewed_at, reviewer.full_name AS reviewer_name
             FROM activity_versions v JOIN activities a ON a.id=v.activity_id JOIN clubs c ON c.id=a.club_id
-            LEFT JOIN review_decisions d ON d.version_id=v.id"""
-        const val PUBLISHED_QUERY = """SELECT v.*, a.club_id, c.name AS club_name FROM activities a
+            LEFT JOIN review_decisions d ON d.version_id=v.id
+            LEFT JOIN app_users reviewer_account ON reviewer_account.id=d.reviewer_id
+            LEFT JOIN university_identities reviewer ON reviewer.id=reviewer_account.identity_id"""
+        const val APPROVED_QUERY = """SELECT v.*, a.club_id, a.cancel_reason, c.name AS club_name FROM activities a
             JOIN activity_versions v ON v.id=a.published_version_id AND v.activity_id=a.id
-            JOIN clubs c ON c.id=a.club_id WHERE v.review_status='APPROVED' AND c.status='ACTIVE'"""
+            JOIN clubs c ON c.id=a.club_id WHERE v.review_status='APPROVED'"""
+        const val PUBLISHED_QUERY = "$APPROVED_QUERY AND c.status='ACTIVE' AND a.cancelled_at IS NULL"
     }
 }

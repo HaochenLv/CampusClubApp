@@ -65,7 +65,7 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
 
             // Each successful login replaces this browser's previous session identifier.
             sessions.invalidate(call.request.cookies[SESSION_COOKIE])
-            call.setSessionCookie(SESSION_COOKIE, sessions.create(account.profile.id))
+            call.setSessionCookie(SESSION_COOKIE, sessions.create(account.profile.id, account.profile.sessionEpoch))
             call.respond(HttpStatusCode.OK, account.profile)
         }
 
@@ -91,7 +91,7 @@ suspend fun ApplicationCall.requireUser(accounts: AccountRepository, sessions: S
     val token = request.cookies[SESSION_COOKIE]
     val id = sessions.findUserId(token)
     val user = id?.let { withContext(Dispatchers.IO) { accounts.findUserById(it) } }
-    if (user == null || user.status != "ACTIVE") {
+    if (user == null || user.status != "ACTIVE" || !sessions.matchesEpoch(token, user.sessionEpoch)) {
         sessions.invalidate(token)
         if (token != null) setSessionCookie(SESSION_COOKIE, "", clear = true)
         throw ApiException(HttpStatusCode.Unauthorized, "Authentication required.")

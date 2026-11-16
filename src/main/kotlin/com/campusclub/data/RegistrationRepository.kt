@@ -21,7 +21,7 @@ class RegistrationRepository(private val database: Database, private val clock: 
             """SELECT $ACTIVITY_COLUMNS,
                 (SELECT COUNT(*) FROM registrations r WHERE r.activity_id=a.id AND r.status='REGISTERED') AS registered_count,
                 (SELECT r.id FROM registrations r WHERE r.activity_id=a.id AND r.student_id=? AND r.status='REGISTERED') AS own_registration_id
-                $ACTIVITY_JOINS WHERE v.review_status='APPROVED' AND c.status='ACTIVE'
+                $ACTIVITY_JOINS WHERE v.review_status='APPROVED' AND c.status='ACTIVE' AND a.cancelled_at IS NULL
                 ORDER BY v.starts_at, a.id""",
         ).use { statement ->
             statement.setLong(1, userId)
@@ -49,11 +49,12 @@ class RegistrationRepository(private val database: Database, private val clock: 
         if (connection.accountType(userId) != "STUDENT") return@read emptyList()
         val now = clock.instant()
         connection.prepareStatement(
-            """SELECT r.id AS registration_id, r.registered_at, $ACTIVITY_COLUMNS
+            """SELECT r.id AS registration_id, r.registered_at,r.status,r.round_no, $ACTIVITY_COLUMNS
                 FROM registrations r JOIN activities a ON a.id=r.activity_id
-                JOIN activity_versions v ON v.id=a.published_version_id AND v.activity_id=a.id
+                JOIN registration_rounds rr ON rr.activity_id=r.activity_id AND rr.round_no=r.round_no
+                JOIN activity_versions v ON v.id=COALESCE(rr.final_version_id,a.published_version_id) AND v.activity_id=a.id
                 JOIN clubs c ON c.id=a.club_id
-                WHERE r.student_id=? AND r.status='REGISTERED'
+                WHERE r.student_id=? AND r.status IN ('REGISTERED','CANCELLED','SUPERSEDED')
                 ORDER BY v.starts_at, r.id""",
         ).use { statement ->
             statement.setLong(1, userId)
@@ -64,22 +65,24 @@ class RegistrationRepository(private val database: Database, private val clock: 
         }
     }
 
-    fun register(userId: Long, activityId: Long): RegistrationResult = database.transaction { connection ->
+    fun register(userId: Long, activityId: Long, expectedVersion: Long? = null): RegistrationResult = database.transaction { connection ->
         connection.requireStudent(userId)
         val activity = connection.publishedActivity(activityId)
         // Capture time after obtaining the write lock, including when another request made us wait.
         val now = clock.instant()
         connection.prepareStatement(
-            "SELECT id, registered_at FROM registrations WHERE activity_id=? AND student_id=? AND status='REGISTERED'",
+            "SELECT id, registered_at, round_no FROM registrations WHERE activity_id=? AND student_id=? AND status='REGISTERED'",
         ).use { statement ->
             statement.setLong(1, activityId); statement.setLong(2, userId)
             statement.executeQuery().use { rows ->
                 if (rows.next()) return@transaction RegistrationResult(
                     UserRegistration(rows.getLong("id"), activity, rows.getString("registered_at"),
-                        now.isBefore(Instant.parse(activity.details.registrationClosesAt))), created = false,
+                        now.isBefore(Instant.parse(activity.details.registrationClosesAt)), round=rows.getInt("round_no")), created = false,
                 )
             }
         }
+        if (expectedVersion != null && expectedVersion != activity.versionId)
+            throw ApiException(HttpStatusCode.Conflict, "This activity changed. Review the latest details before registering.")
         if (now.isBefore(Instant.parse(activity.details.registrationOpensAt))) {
             throw ApiException(HttpStatusCode.Conflict, "Registration has not opened yet.")
         }
@@ -94,16 +97,19 @@ class RegistrationRepository(private val database: Database, private val clock: 
         }
         if (count >= activity.details.capacity) throw ApiException(HttpStatusCode.Conflict, "Activity is fully booked.")
         // Capacity and uniqueness are checked under the same BEGIN IMMEDIATE transaction as this insert.
+        val round = connection.prepareStatement("SELECT round_no FROM registration_rounds WHERE activity_id=? AND ended_at IS NULL").use { s ->
+            s.setLong(1,activityId); s.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) }
+        }
         connection.prepareStatement(
-            "INSERT INTO registrations (activity_id, student_id, status, registered_at) VALUES (?, ?, 'REGISTERED', ?)",
+            "INSERT INTO registrations (activity_id, student_id, status, registered_at, round_no) VALUES (?, ?, 'REGISTERED', ?, ?)",
         ).use { statement ->
-            statement.setLong(1, activityId); statement.setLong(2, userId); statement.setString(3, now.toString())
+            statement.setLong(1, activityId); statement.setLong(2, userId); statement.setString(3, now.toString()); statement.setInt(4, round)
             statement.executeUpdate()
         }
         val id = connection.createStatement().use { statement ->
             statement.executeQuery("SELECT last_insert_rowid()").use { rows -> rows.next(); rows.getLong(1) }
         }
-        RegistrationResult(UserRegistration(id, activity, now.toString(), canWithdraw = true), created = true)
+        RegistrationResult(UserRegistration(id, activity, now.toString(), canWithdraw = true, round = round), created = true)
     }
 
     fun withdraw(userId: Long, registrationId: Long) = database.transaction { connection ->
@@ -121,6 +127,7 @@ class RegistrationRepository(private val database: Database, private val clock: 
             }
         } ?: throw ApiException(HttpStatusCode.NotFound, "Registration not found.")
         if (record.first == "WITHDRAWN") return@transaction
+        if (record.first != "REGISTERED") throw ApiException(HttpStatusCode.Conflict, "This booking is no longer active.")
         if (!now.isBefore(record.second)) throw ApiException(HttpStatusCode.Conflict, "Registration is closed. You can no longer withdraw.")
         // Preserve the old record so withdrawing and registering again leaves an accurate history.
         connection.prepareStatement("UPDATE registrations SET status='WITHDRAWN', withdrawn_at=? WHERE id=?").use { statement ->
@@ -148,7 +155,9 @@ class RegistrationRepository(private val database: Database, private val clock: 
     ).use { statement ->
         statement.setLong(1, activityId)
         statement.executeQuery().use { rows ->
-            if (rows.next()) rows.activity() else throw ApiException(HttpStatusCode.NotFound, "Published activity not found.")
+            if (!rows.next()) throw ApiException(HttpStatusCode.NotFound, "Published activity not found.")
+            if (rows.getString("cancel_reason") != null) throw ApiException(HttpStatusCode.Conflict, "This activity was cancelled: ${rows.getString("cancel_reason")}")
+            rows.activity()
         }
     }
 
@@ -160,12 +169,14 @@ class RegistrationRepository(private val database: Database, private val clock: 
 
     private fun ResultSet.registration(now: Instant): UserRegistration {
         val activity = activity()
+        val status = getString("status")
         return UserRegistration(getLong("registration_id"), activity, getString("registered_at"),
-            now.isBefore(Instant.parse(activity.details.registrationClosesAt)))
+            status == "REGISTERED" && now.isBefore(Instant.parse(activity.details.registrationClosesAt)),
+            status, if (status == "CANCELLED") getString("cancel_reason") else null, getInt("round_no"))
     }
 
     private companion object {
-        const val ACTIVITY_COLUMNS = "a.id AS activity_id, a.club_id, c.name AS club_name, v.id AS version_id, v.title, v.description, v.location, v.requirements, v.capacity, v.registration_opens_at, v.registration_closes_at, v.starts_at, v.ends_at"
+        const val ACTIVITY_COLUMNS = "a.cancel_reason, a.id AS activity_id, a.club_id, c.name AS club_name, v.id AS version_id, v.title, v.description, v.location, v.requirements, v.capacity, v.registration_opens_at, v.registration_closes_at, v.starts_at, v.ends_at"
         const val ACTIVITY_JOINS = """FROM activities a
             JOIN activity_versions v ON v.id=a.published_version_id AND v.activity_id=a.id
             JOIN clubs c ON c.id=a.club_id"""

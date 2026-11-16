@@ -241,7 +241,8 @@ class RegistrationTest {
         assertEquals(HttpStatusCode.NotFound, send("/api/v1/activities/$activityId/registrations", firstStudent, HttpMethod.Post).status)
         assertTrue(send("/api/v1/registrations/availability").arrayBody().isEmpty())
         assertEquals(id, send("/api/v1/registrations/me").arrayBody().single().jsonObject.long("id"))
-        assertEquals(HttpStatusCode.NoContent, send("/api/v1/registrations/$id/withdraw", method = HttpMethod.Post).status)
+        assertEquals("CANCELLED", send("/api/v1/registrations/me").arrayBody().single().jsonObject.getValue("status").jsonPrimitive.content)
+        assertEquals(HttpStatusCode.Conflict, send("/api/v1/registrations/$id/withdraw", method = HttpMethod.Post).status)
     }
 
     @Test fun `suspended students cannot register or read registration records`() = testApplication {

@@ -23,6 +23,9 @@ data class UserRegistration(
     val activity: PublishedActivity,
     val registeredAt: String,
     val canWithdraw: Boolean,
+    val status: String = "REGISTERED",
+    val cancelReason: String? = null,
+    val round: Int = 1,
 )
 
 // A retry returns the existing registration instead of occupying another place.

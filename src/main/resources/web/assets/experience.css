@@ -167,3 +167,24 @@ body:not(.signed-in) #retry { position: fixed; bottom: 24px; left: 5vw; }
   .registration-bar { align-items: flex-start; flex-direction: column; gap: 14px; }
   .registration-actions { justify-content: flex-start; }
 }
+
+.filter-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0 24px; }
+.filter-bar label { flex: 1 1 140px; margin: 0; min-width: 0; }
+.filter-bar input, .filter-bar select { display: block; width: 100%; margin-top: 6px; }
+.filter-bar button { margin-bottom: 0; }
+.notice-panel, #notice-history, #all-reviews, #past-bookings { margin: 0 0 24px; }
+.notice-panel { padding: 16px 20px; border: 1px solid var(--line); border-radius: 10px; }
+.notice-panel h2, #past-bookings h2 { font-size: 18px; }
+.update-row { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; padding: 12px 0; }
+.update-row + .update-row { border-top: 1px solid var(--line); }
+.update-row p { flex: 1 1 250px; overflow-wrap: anywhere; margin: 0; }
+#notice-history summary, .audit summary { cursor: pointer; }
+.field-differences dt { font-weight: 600; margin-top: 8px; }
+.field-differences dd { margin: 3px 0 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.participant-list { padding-left: 20px; line-height: 1.8; }
+#past-bookings { margin-top: 26px; }
+#all-reviews .section-heading { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .filter-bar > * { flex: 1 1 100%; }
+  #all-review-list .club-row, #review-list .club-row, #account-list .club-row { align-items: start; flex-direction: column; }
+}

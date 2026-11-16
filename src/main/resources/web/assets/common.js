@@ -87,6 +87,10 @@ export function showLoginError(error) {
   $('login-error').scrollIntoView({block:'nearest'});
 }
 export function showSession(signedIn) {
+  if (!signedIn) {
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    document.dispatchEvent(new Event('campus-signed-out'));
+  }
   clearLoginError();
   $('password').type = 'password';
   $('toggle-password').textContent = 'Show';
@@ -152,10 +156,52 @@ export function confirmAction(message) {
     const title = node('h2', 'Confirm change'); title.id = 'confirmation-title';
     dialog.setAttribute('aria-labelledby', title.id);
     const actions = node('div', '', 'actions');
-    const finish = value => { dialog.close(); dialog.remove(); resolve(value); };
+    let confirmed = false;
+    const finish = value => { confirmed = value; dialog.close(); };
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, {once:true});
     actions.append(button('Cancel', () => finish(false)), button('Confirm', () => finish(true), 'primary'));
     dialog.append(title, node('p', message), actions);
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish(false); });
+    document.body.append(dialog); dialog.showModal();
+  });
+}
+
+// The confirmation carries the exact account/activity the person reviewed.
+export function confirmReason(title, message, {confirmText, maxLength = 1000, confirmLabel = 'Confirm'} = {}) {
+  return new Promise(resolve => {
+    const dialog = node('dialog');
+    const heading = node('h2', title);
+    heading.id = 'reason-title';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const form = node('form');
+    let match = null;
+    if (confirmText !== undefined) {
+      const label = node('label', `Type “${confirmText}” to confirm`);
+      match = node('input'); match.required = true; match.autocomplete = 'off';
+      label.append(match); form.append(label);
+      match.addEventListener('input', () => match.setCustomValidity(''));
+    }
+    const reason = node('textarea');
+    reason.required = true; reason.maxLength = maxLength;
+    const label = node('label', 'Reason'); label.append(reason);
+    const actions = node('div', '', 'actions');
+    const submit = node('button', confirmLabel, 'primary'); submit.type = 'submit';
+    actions.append(button('Back', () => dialog.close()), submit);
+    let answer = null;
+    form.append(label, actions);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (match && match.value.trim() !== confirmText) {
+        match.setCustomValidity('Enter the displayed name exactly.'); match.reportValidity(); return;
+      }
+      if (!reason.value.trim()) {
+        reason.setCustomValidity('Enter a reason.'); reason.reportValidity(); return;
+      }
+      answer = reason.value.trim(); dialog.close();
+    });
+    reason.addEventListener('input', () => reason.setCustomValidity(''));
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(answer); }, {once:true});
+    dialog.append(heading, node('p', message), form);
     document.body.append(dialog); dialog.showModal();
   });
 }

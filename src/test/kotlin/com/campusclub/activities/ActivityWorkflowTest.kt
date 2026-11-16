@@ -98,10 +98,10 @@ class ActivityWorkflowTest {
 
     @Test fun `teacher organises and student reviews only after explicit submission`() = testApplication {
         configureWorkflow()
-        clubs.revoke(1, clubId, 1, ClubRole.ORGANISER)
-        clubs.revoke(1, clubId, 3, ClubRole.REVIEWER)
-        clubs.grant(1, clubId, AssignRoleRequest(3, ClubRole.ORGANISER))
-        clubs.grant(1, clubId, AssignRoleRequest(1, ClubRole.REVIEWER))
+        clubs.revoke(1, clubId, 1, ClubRole.ORGANISER, "Club handover")
+        clubs.revoke(1, clubId, 3, ClubRole.REVIEWER, "Club handover")
+        clubs.grant(1, clubId, AssignRoleRequest(3, ClubRole.ORGANISER, "Club handover"))
+        clubs.grant(1, clubId, AssignRoleRequest(1, ClubRole.REVIEWER, "Club handover"))
 
         val created = send("/api/v1/activities", teacher, Json.encodeToString(CreateActivityRequest(clubId, details)), HttpMethod.Post)
         assertEquals(HttpStatusCode.Created, created.status)
@@ -226,20 +226,22 @@ class ActivityWorkflowTest {
     @Test fun `role revocation suspension and inactive clubs affect existing sessions immediately`() = testApplication {
         configureWorkflow()
         val draft = create(); val pending = submit(draft)
-        clubs.revoke(1, clubId, 3, ClubRole.REVIEWER)
+        clubs.revoke(1, clubId, 3, ClubRole.REVIEWER, "Club handover")
         assertEquals("[]", send("/api/v1/reviews/pending", teacher).bodyAsText())
         assertEquals(HttpStatusCode.Forbidden, send("/api/v1/reviews/${pending.versions.first().id}/decision", teacher,
             Json.encodeToString(ReviewRequest(ReviewOutcome.APPROVE)), HttpMethod.Post).status)
-        clubs.grant(1, clubId, AssignRoleRequest(3, ClubRole.REVIEWER))
+        clubs.grant(1, clubId, AssignRoleRequest(3, ClubRole.REVIEWER, "Club handover"))
         clubs.changeStatus(1, clubId, ClubStatus.INACTIVE)
         expectFailure(ActivityFailure.FORBIDDEN) { activities.decide(3, pending.versions.first().id, ReviewRequest(ReviewOutcome.APPROVE)) }
         expectFailure(ActivityFailure.FORBIDDEN) { create() }
         assertEquals("[]", send("/api/v1/activities/managed", organiser).bodyAsText())
         clubs.changeStatus(1, clubId, ClubStatus.ACTIVE)
-        activities.decide(3, pending.versions.first().id, ReviewRequest(ReviewOutcome.APPROVE))
+        expectFailure(ActivityFailure.CONFLICT) { activities.decide(3, pending.versions.first().id, ReviewRequest(ReviewOutcome.APPROVE)) }
+        val replacement = submit(activities.revise(1, draft.id))
+        activities.decide(3, replacement.versions.first().id, ReviewRequest(ReviewOutcome.APPROVE))
         clubs.changeStatus(1, clubId, ClubStatus.INACTIVE)
         assertEquals("[]", send("/api/v1/activities", student).bodyAsText())
-        assertEquals(HttpStatusCode.NotFound, send("/api/v1/activities/${draft.id}", student).status)
+        assertEquals(HttpStatusCode.Gone, send("/api/v1/activities/${draft.id}", student).status)
         Database(path).transaction { it.createStatement().use { s -> s.executeUpdate("UPDATE app_users SET status='SUSPENDED' WHERE id=3") } }
         assertEquals(HttpStatusCode.Unauthorized, send("/api/v1/reviews/pending", teacher).status)
     }
@@ -275,7 +277,7 @@ class ActivityWorkflowTest {
                 it.executeUpdate("INSERT INTO app_users (id,identity_id) VALUES (4,4)")
             }
         }
-        clubs.grant(1, clubId, AssignRoleRequest(4, ClubRole.REVIEWER))
+        clubs.grant(1, clubId, AssignRoleRequest(4, ClubRole.REVIEWER, "Club handover"))
         val pending = submit(create()); val versionId = pending.versions.first().id
         val executor = Executors.newFixedThreadPool(2)
         try {
@@ -294,7 +296,7 @@ class ActivityWorkflowTest {
 
     @Test fun `two organisers cannot submit or create revision twice`() {
         fixture()
-        clubs.grant(1, clubId, AssignRoleRequest(2, ClubRole.ORGANISER))
+        clubs.grant(1, clubId, AssignRoleRequest(2, ClubRole.ORGANISER, "Club handover"))
         val draft = create(); val version = draft.versions.first()
         val executor = Executors.newFixedThreadPool(2)
         try {

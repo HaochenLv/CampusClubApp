@@ -64,9 +64,30 @@ fun Route.activityRoutes(accounts: AccountRepository, activities: ActivityReposi
             val id = call.positiveId("activityId")
             call.respond(HttpStatusCode.Created, withContext(Dispatchers.IO) { activities.revise(user.id, id) })
         }
+        post("/activities/{activityId}/edits") {
+            val user = call.requireUser(accounts, sessions)
+            val id = call.positiveId("activityId")
+            call.respond(HttpStatusCode.Created, withContext(Dispatchers.IO) { activities.proposeEdit(user.id, id) })
+        }
+        post("/activities/{activityId}/cancel") {
+            val user = call.requireUser(accounts, sessions)
+            val id = call.positiveId("activityId")
+            val request = call.receiveJson<CancelRequest>()
+            withContext(Dispatchers.IO) { activities.cancel(user.id, id, request) }
+            call.respond(HttpStatusCode.NoContent)
+        }
+        get("/activities/{activityId}/participants") {
+            val user = call.requireUser(accounts, sessions)
+            val id = call.positiveId("activityId")
+            call.respond(withContext(Dispatchers.IO) { activities.roster(user.id, id) })
+        }
         get("/reviews/pending") {
             val user = call.requireUser(accounts, sessions)
             call.respond(withContext(Dispatchers.IO) { activities.pending(user.id) })
+        }
+        get("/reviews/history") {
+            val user = call.requireUser(accounts, sessions)
+            call.respond(withContext(Dispatchers.IO) { activities.reviewHistory(user.id) })
         }
         post("/reviews/{versionId}/decision") {
             val user = call.requireUser(accounts, sessions)

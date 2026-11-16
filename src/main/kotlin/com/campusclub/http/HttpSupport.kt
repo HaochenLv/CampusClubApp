@@ -30,6 +30,7 @@ fun Application.configureHttp() {
                 ActivityFailure.UNAUTHENTICATED -> HttpStatusCode.Unauthorized
                 ActivityFailure.FORBIDDEN -> HttpStatusCode.Forbidden
                 ActivityFailure.NOT_FOUND -> HttpStatusCode.NotFound
+                ActivityFailure.CANCELLED -> HttpStatusCode.Gone
                 ActivityFailure.CONFLICT -> HttpStatusCode.Conflict
             }
             call.respond(status, ErrorResponse(cause.message!!))

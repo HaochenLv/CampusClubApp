@@ -20,7 +20,9 @@ data class CreateClubRequest(
 )
 
 @Serializable
-data class AssignRoleRequest(val userId: Long, val role: ClubRole)
+data class AssignRoleRequest(val userId: Long, val role: ClubRole, val reason: String)
+@Serializable
+data class ReasonRequest(val reason: String)
 
 @Serializable
 data class ChangeClubStatusRequest(val status: ClubStatus)

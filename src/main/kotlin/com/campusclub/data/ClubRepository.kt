@@ -4,7 +4,7 @@ import com.campusclub.clubs.*
 import java.sql.Connection
 import java.sql.ResultSet
 
-class ClubRepository(private val database: Database) {
+class ClubRepository(private val database: Database, private val clock: java.time.Clock = java.time.Clock.systemUTC()) {
     fun listClubs(activeOnly: Boolean = false): List<Club> = database.read { connection ->
         val filter = if (activeOnly) " WHERE status = 'ACTIVE'" else ""
         connection.createStatement().use { statement ->
@@ -77,20 +77,24 @@ class ClubRepository(private val database: Database) {
             throw ClubException(FailureReason.CONFLICT, "Club is inactive.")
         }
         connection.validateAssignee(request.userId)
+        val reason = checkedReason(request.reason)
+        val before = connection.roleNames(clubId, request.userId)
         val inserted = connection.insertRole(clubId, request.userId, request.role)
         if (!inserted) throw ClubException(FailureReason.CONFLICT, "Role is already assigned.")
-        connection.recordAudit(adminId, "ROLE_GRANTED", "club:$clubId", "user=${request.userId};role=${request.role}")
+        connection.recordAudit(adminId, "ROLE_GRANTED", "club:$clubId", "user=${request.userId}; before=$before; after=${connection.roleNames(clubId,request.userId)}; reason=$reason")
         RoleAssignment(clubId, request.userId, request.role)
     }
 
-    fun revoke(adminId: Long, clubId: Long, userId: Long, role: ClubRole) = database.transaction { connection ->
+    fun revoke(adminId: Long, clubId: Long, userId: Long, role: ClubRole, reason: String) = database.transaction { connection ->
         connection.requireClub(clubId)
+        val why = checkedReason(reason)
+        val before = connection.roleNames(clubId, userId)
         connection.prepareStatement("DELETE FROM club_roles WHERE club_id = ? AND user_id = ? AND role = ?").use {
             it.setLong(1, clubId)
             it.setLong(2, userId)
             it.setString(3, role.name)
             if (it.executeUpdate() > 0) {
-                connection.recordAudit(adminId, "ROLE_REVOKED", "club:$clubId", "user=$userId;role=$role")
+                connection.recordAudit(adminId, "ROLE_REVOKED", "club:$clubId", "user=$userId; before=$before; after=${connection.roleNames(clubId,userId)}; reason=$why")
             }
         }
     }
@@ -103,10 +107,17 @@ class ClubRepository(private val database: Database) {
                 it.setLong(2, clubId)
                 it.executeUpdate()
             }
+            if (status == ClubStatus.INACTIVE) connection.deactivateClubActivities(clubId, adminId, clock.instant(), database.mailRecipients)
             connection.recordAudit(adminId, "CLUB_STATUS_CHANGED", "club:$clubId", "${club.status}->$status")
         }
         club.copy(status = status)
     }
+
+    private fun Connection.roleNames(clubId: Long, userId: Long): String =
+        prepareStatement("SELECT role FROM club_roles WHERE club_id=? AND user_id=? ORDER BY role").use { s ->
+            s.setLong(1, clubId); s.setLong(2, userId)
+            s.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) }.joinToString(",").ifEmpty { "none" } }
+        }
 
     private fun Connection.validateAssignee(userId: Long) {
         // Club roles are independent of student or teacher identity.

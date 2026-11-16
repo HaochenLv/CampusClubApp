@@ -1,5 +1,5 @@
 import { $, api, node, notice, showSession, report, busy, button, empty, clearLoginError, showLoginError, closeAccountMenu, configureLoginControls } from './common.js';
-import { configureActivities, loadActivityViews, resetActivityViews, openClubManagement } from './activities.js';
+import { configureActivities, loadActivityViews, openClubManagement } from './activities.js';
 
 const roleName = role => role === 'ORGANISER' ? 'Organiser' : 'Reviewer';
 function renderClubs(roles) {
@@ -62,7 +62,6 @@ $('logout').addEventListener('click', event => busy(event.currentTarget, async (
   await api('/api/v1/auth/logout', 'POST');
   $('identity').textContent = '';
   ['club-list', 'profile-details', 'profile-roles'].forEach(id => $(id).replaceChildren());
-  resetActivityViews();
   showSession(false); notice('You have signed out.'); $('campus-number').focus();
 }));
 $('refresh').addEventListener('click', event => busy(event.currentTarget, async () => {
@@ -89,3 +88,7 @@ $('account-panel').addEventListener('click', event => {
 });
 configureActivities(async () => openDashboard(await api('/api/v1/users/me')));
 restore();
+
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* The online app also works without installation. */ });
+}

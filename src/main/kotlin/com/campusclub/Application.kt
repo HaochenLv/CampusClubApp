@@ -9,6 +9,8 @@ import com.campusclub.data.*
 import com.campusclub.http.configureHttp
 import com.campusclub.registrations.registrationRoutes
 import com.campusclub.web.webRoutes
+import com.campusclub.notifications.notificationRoutes
+import com.campusclub.notifications.startMailDelivery
 import io.ktor.http.ContentType
 import io.ktor.server.application.Application
 import io.ktor.server.engine.embeddedServer
@@ -36,7 +38,8 @@ fun main() {
 fun Application.module(databasePath: Path = Database.defaultPath(), sessions: SessionStore = SessionStore(), clock: Clock = Clock.systemUTC()) {
     val accounts = AccountRepository(databasePath)
     val database = Database(databasePath)
-    val clubs = ClubRepository(database)
+    startMailDelivery(database, clock)
+    val clubs = ClubRepository(database, clock)
     val activities = ActivityRepository(database, clock)
     val registrations = RegistrationRepository(database, clock)
     configureHttp()
@@ -46,6 +49,7 @@ fun Application.module(databasePath: Path = Database.defaultPath(), sessions: Se
         clubRoutes(accounts, clubs, sessions)
         activityRoutes(accounts, activities, sessions)
         registrationRoutes(accounts, registrations, sessions)
+        notificationRoutes(accounts, NotificationRepository(database, clock), sessions)
         webRoutes(admin = false)
     }
 }
@@ -55,7 +59,7 @@ fun Application.adminModule(databasePath: Path = Database.defaultPath(), session
     val accounts = AccountRepository(databasePath)
     configureHttp()
     routing {
-        adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions)
+        adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions, AccountAdministration(database))
         webRoutes(admin = true)
     }
 }

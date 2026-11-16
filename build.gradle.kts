@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.campusclub"
-version = "0.5.0"
+version = "0.6.0"
 
 repositories {
     mavenCentral()
@@ -20,6 +20,7 @@ dependencies {
     implementation("io.ktor:ktor-server-status-pages:$ktorVersion")
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
+    implementation("org.eclipse.angus:jakarta.mail:2.0.5")
     runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
 
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")

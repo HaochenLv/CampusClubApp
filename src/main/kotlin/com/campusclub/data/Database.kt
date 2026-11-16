@@ -6,7 +6,10 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Instant
 
-class Database(path: Path) {
+class Database(
+    path: Path,
+    val mailRecipients: Map<String, String> = configuredMailRecipients(System.getenv("CAMPUS_CLUB_MAIL_TO")),
+) {
     private val url = "jdbc:sqlite:${path.toAbsolutePath()}"
 
     init {
@@ -15,6 +18,7 @@ class Database(path: Path) {
             connection.createStatement().use { statement ->
                 // Additive initialization preserves accounts and password hashes from M1.
                 for (sql in SCHEMA) statement.executeUpdate(sql)
+                upgradeCampusSchema(connection)
             }
         }
     }
@@ -33,7 +37,16 @@ class Database(path: Path) {
         }
     }
 
-    fun <T> read(block: (Connection) -> T): T = openConnection().use(block)
+    fun <T> read(block: (Connection) -> T): T = openConnection().use { connection ->
+        // Permissions, versions and counts read together must come from the same snapshot.
+        connection.autoCommit = false
+        try {
+            block(connection).also { connection.commit() }
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
+        }
+    }
 
     fun <T> transaction(block: (Connection) -> T): T = openConnection().use { connection ->
         // Reserve the writer before checking and changing related records.
