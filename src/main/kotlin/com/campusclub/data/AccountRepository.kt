@@ -4,28 +4,15 @@ import com.campusclub.auth.AccountType
 import com.campusclub.auth.PasswordHasher
 import com.campusclub.auth.StoredAccount
 import com.campusclub.auth.UserProfile
-import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.ResultSet
 
 class AccountRepository(databasePath: Path) {
-    private val databaseUrl = "jdbc:sqlite:${databasePath.toAbsolutePath()}"
+    private val database = Database(databasePath)
 
     init {
-        Files.createDirectories(databasePath.toAbsolutePath().parent)
-        openConnection().use { connection ->
-            connection.autoCommit = false
-            try {
-                createTables(connection)
-                seedDemoAccounts(connection)
-                connection.commit()
-            } catch (exception: Exception) {
-                connection.rollback()
-                throw exception
-            }
-        }
+        database.transaction { seedDemoAccounts(it) }
     }
 
     fun findForLogin(type: AccountType, campusNumber: String): StoredAccount? =
@@ -35,7 +22,7 @@ class AccountRepository(databasePath: Path) {
             ).use { statement ->
                 // Bound parameters keep request data separate from SQL syntax.
                 statement.setString(1, type.name)
-                statement.setString(2, campusNumber)
+                statement.setString(2, campusNumber.trim().lowercase())
                 statement.executeQuery().use { rows ->
                     if (rows.next()) StoredAccount(rows.profile(), rows.getString("password_hash")) else null
                 }
@@ -49,53 +36,22 @@ class AccountRepository(databasePath: Path) {
         }
     }
 
-    private fun openConnection(): Connection {
-        val connection = DriverManager.getConnection(databaseUrl)
-        try {
-            connection.createStatement().use { statement ->
-                statement.execute("PRAGMA foreign_keys = ON")
-                statement.execute("PRAGMA busy_timeout = 5000")
+    fun listUsers(): List<UserProfile> = database.read { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("$ACCOUNT_QUERY ORDER BY u.id").use { rows ->
+                buildList { while (rows.next()) add(rows.profile()) }
             }
-            return connection
-        } catch (exception: Exception) {
-            connection.close()
-            throw exception
         }
     }
 
-    private fun createTables(connection: Connection) {
-        connection.createStatement().use { statement ->
-            // School identity and Campus Club account remain separate, as in the design baseline.
-            statement.executeUpdate(
-                """
-                CREATE TABLE IF NOT EXISTS university_identities (
-                    id INTEGER PRIMARY KEY,
-                    account_type TEXT NOT NULL CHECK (account_type IN ('STUDENT', 'TEACHER')),
-                    campus_number TEXT NOT NULL,
-                    full_name TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    UNIQUE (account_type, campus_number)
-                )
-                """.trimIndent(),
-            )
-            statement.executeUpdate(
-                """
-                CREATE TABLE IF NOT EXISTS app_users (
-                    id INTEGER PRIMARY KEY,
-                    identity_id INTEGER NOT NULL UNIQUE REFERENCES university_identities(id),
-                    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'SUSPENDED'))
-                )
-                """.trimIndent(),
-            )
-        }
-    }
+    private fun openConnection(): Connection = database.openConnection()
 
     private fun seedDemoAccounts(connection: Connection) {
         // These are public demonstration credentials, unrelated to real campus accounts.
         val demos = listOf(
-            DemoAccount(AccountType.STUDENT, "S1001", "Alex Chen", "StudentDemo123!"),
-            DemoAccount(AccountType.STUDENT, "S1002", "Jamie Lee", "StudentDemo456!"),
-            DemoAccount(AccountType.TEACHER, "T2001", "Morgan Wu", "TeacherDemo123!"),
+            DemoAccount(AccountType.STUDENT, "s1", "S1001", "Alex Chen", "123"),
+            DemoAccount(AccountType.STUDENT, "s2", "S1002", "Jamie Lee", "123"),
+            DemoAccount(AccountType.TEACHER, "t1", "T2001", "Morgan Wu", "123"),
         )
         for (demo in demos) {
             val exists = connection.prepareStatement(
@@ -105,18 +61,30 @@ class AccountRepository(databasePath: Path) {
                 statement.setString(2, demo.number)
                 statement.executeQuery().use { it.next() }
             }
-            // Startup fills missing demo identities without resetting existing passwords or status.
+            // Existing short logins keep their passwords and status on subsequent starts.
             if (!exists) {
+                val initialHash = PasswordHasher.hash(demo.password)
+                // Rename legacy demo logins in place so club roles and activity authors keep their IDs.
+                connection.prepareStatement(
+                    "UPDATE university_identities SET campus_number = ?, password_hash = ? WHERE account_type = ? AND campus_number = ?",
+                ).use { statement ->
+                    statement.setString(1, demo.number)
+                    statement.setString(2, initialHash)
+                    statement.setString(3, demo.type.name)
+                    statement.setString(4, demo.legacyNumber)
+                    statement.executeUpdate()
+                }
                 connection.prepareStatement(
                     """
                     INSERT INTO university_identities (account_type, campus_number, full_name, password_hash)
                     VALUES (?, ?, ?, ?)
+                    ON CONFLICT (account_type, campus_number) DO NOTHING
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setString(1, demo.type.name)
                     statement.setString(2, demo.number)
                     statement.setString(3, demo.name)
-                    statement.setString(4, PasswordHasher.hash(demo.password))
+                    statement.setString(4, initialHash)
                     statement.executeUpdate()
                 }
             }
@@ -142,7 +110,7 @@ class AccountRepository(databasePath: Path) {
         status = getString("status"),
     )
 
-    private data class DemoAccount(val type: AccountType, val number: String, val name: String, val password: String)
+    private data class DemoAccount(val type: AccountType, val number: String, val legacyNumber: String, val name: String, val password: String)
 
     private companion object {
         const val ACCOUNT_QUERY = """

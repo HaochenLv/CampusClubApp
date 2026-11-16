@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus Club · Southwest Jiaotong University</title>
+  <link rel="icon" href="/assets/swjtu-emblem.png">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/experience.css">
+  <script type="module" src="/assets/student.js"></script>
+</head>
+<body class="campus-page">
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Campus Club home">
+      <span class="university-lockup" role="img" aria-label="西南交通大学 · Southwest Jiaotong University"></span>
+      <span class="brand-copy"><strong>Campus Club</strong><small>社团活动管理系统</small></span>
+    </a>
+    <nav id="primary-navigation" class="primary-navigation" aria-label="Main navigation" hidden>
+      <button id="nav-published" type="button" aria-pressed="true">Discover</button>
+      <button id="nav-mine" type="button" aria-pressed="false">My activities</button>
+    </nav>
+    <div id="account-navigation" class="account-navigation" hidden>
+      <button id="account-trigger" class="account-trigger" type="button" aria-expanded="false" aria-controls="account-panel" aria-label="Open account menu"><span id="account-avatar" class="avatar" aria-hidden="true"></span><span id="account-name"></span><span class="chevron" aria-hidden="true">⌄</span></button>
+      <div id="account-panel" class="account-panel" hidden>
+        <div class="account-summary"><strong id="identity"></strong><span id="account-meta"></span></div>
+        <nav aria-label="Your account">
+          <button id="nav-profile" type="button" aria-pressed="false"><span>My profile</span><small>Identity and permissions</small></button>
+          <button id="nav-clubs" type="button" aria-pressed="false"><span>My clubs</span><small>Manage activities and reviews</small></button>
+        </nav>
+        <div class="account-utilities"><button id="refresh" type="button">Refresh data</button><button id="logout" type="button" hidden>Sign out <span aria-hidden="true">↗</span></button></div>
+      </div>
+    </div>
+  </header>
+  <main>
+    <button id="retry" class="secondary" hidden>Try again</button>
+    <section id="login-view" class="auth-layout" hidden>
+      <div class="auth-form-wrap">
+        <form id="login-form" class="auth-form">
+          <p class="eyebrow">CAMPUS CLUB</p><h2>Welcome back</h2><p class="auth-subtitle">Sign in to find your next campus activity.</p>
+          <fieldset class="identity-switch"><legend>Sign in as</legend><div><label><input id="account-student" name="accountType" type="radio" value="STUDENT" checked><span>Student</span></label><label><input id="account-teacher" name="accountType" type="radio" value="TEACHER"><span>Teacher</span></label></div></fieldset>
+          <label for="campus-number">Campus number</label><input id="campus-number" name="campusNumber" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+          <label for="password">Password</label><div class="password-field"><input id="password" name="password" aria-describedby="login-error" type="password" autocomplete="current-password" maxlength="128" required><button id="toggle-password" type="button" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button></div>
+          <p id="login-error" class="notice login-error" role="alert" hidden></p>
+          <button class="primary auth-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        </form>
+      </div>
+    </section>
+    <section id="dashboard" hidden>
+      <section id="published-view">
+        <div class="view-heading"><h1 tabindex="-1">Discover activities</h1></div>
+        <div class="listing-heading"><h2>Coming up</h2><span id="activity-count" class="muted"></span></div>
+        <div id="activity-list" class="published-list"></div>
+      </section>
+      <section id="clubs-view" hidden>
+        <div id="my-clubs-overview">
+          <div class="view-heading"><h1 tabindex="-1">My clubs</h1></div>
+          <div class="listing-heading"><h2>Clubs you manage</h2><span id="club-count" class="muted"></span></div>
+          <div id="club-list" class="club-list"></div>
+        </div>
+        <section id="management" tabindex="-1" hidden>
+          <button id="back-to-clubs" class="secondary compact" type="button">← My clubs</button>
+          <div class="club-workspace-heading"><p class="eyebrow">CLUB MANAGEMENT</p><h2 id="management-name"></h2><p id="management-description" class="muted"></p><div id="management-role"></div></div>
+          <section id="organise-view" hidden><div class="section-heading"><h3>Manage activities</h3><button id="new-activity" class="primary" type="button">+ New activity</button></div><div id="organise-list" class="club-list"></div></section>
+          <section id="reviews-view" hidden><div class="section-heading"><h3>Review activities</h3><span id="review-count" class="muted"></span></div><div id="review-list" class="club-list"></div></section>
+        </section>
+      </section>
+      <section id="mine-view" hidden>
+        <div class="view-heading"><h1 tabindex="-1">My activities</h1></div>
+        <div id="mine-list" class="published-list"></div>
+        <div id="mine-empty" class="empty" hidden><h3>No registered activities yet</h3><button id="browse-activities" class="secondary" type="button">Browse activities</button></div>
+      </section>
+      <section id="profile-view" hidden>
+        <div class="view-heading"><h1 tabindex="-1">My profile</h1></div>
+        <div class="profile-grid"><section class="panel"><h3>Account details</h3><dl id="profile-details" class="profile-details"></dl></section><section class="panel"><h3>Club roles</h3><div id="profile-roles"></div></section></div>
+      </section>
+    </section>
+    <dialog id="activity-dialog" class="wide-dialog" aria-labelledby="activity-form-title">
+      <div class="section-heading"><h2 id="activity-form-title">New activity</h2><button id="close-activity" class="secondary compact" type="button">Close</button></div>
+      <p class="muted small">Save a private draft, or save and submit it to your club reviewers.</p><p id="activity-error" class="notice" role="alert" hidden></p>
+      <form id="activity-form" novalidate>
+        <label for="activity-club">Club</label><select id="activity-club" name="clubId" required></select>
+        <label for="activity-title">Title</label><input id="activity-title" name="title" maxlength="120" required>
+        <label for="activity-description">Description</label><textarea id="activity-description" name="description" rows="3" maxlength="5000" required></textarea>
+        <div class="form-grid"><div><label for="activity-location">Location</label><input id="activity-location" name="location" maxlength="200" required></div><div><label for="activity-capacity">Maximum participants</label><input id="activity-capacity" name="capacity" type="number" min="1" max="10000" step="1" required></div></div>
+        <label for="activity-requirements">Participation requirements <span class="muted">(optional)</span></label><textarea id="activity-requirements" name="requirements" rows="2" maxlength="2000"></textarea>
+        <div class="schedule-rules"><strong>Time checks</strong><p>Registration opens → registration closes → activity starts → activity ends. Each time must be later than the previous one.</p><p>Drafts can be saved with past dates. Submission and approval require a registration deadline that has not passed.</p></div>
+        <p id="timezone-note" class="small muted"></p>
+        <div class="form-grid schedule-grid">
+          <fieldset class="schedule-field"><legend>Registration opens</legend>
+            <label for="registration-opens-date">Date</label><input id="registration-opens-date" type="date" aria-label="Registration opens date" required>
+            <div class="time-fields"><div><label for="registration-opens-hour">Hour (24h)</label><select id="registration-opens-hour" aria-label="Registration opens hour" required></select></div><div><label for="registration-opens-minute">Minute</label><select id="registration-opens-minute" aria-label="Registration opens minute" required></select></div></div>
+          </fieldset>
+          <fieldset class="schedule-field"><legend>Registration closes</legend>
+            <label for="registration-closes-date">Date</label><input id="registration-closes-date" type="date" aria-label="Registration closes date" required>
+            <div class="time-fields"><div><label for="registration-closes-hour">Hour (24h)</label><select id="registration-closes-hour" aria-label="Registration closes hour" required></select></div><div><label for="registration-closes-minute">Minute</label><select id="registration-closes-minute" aria-label="Registration closes minute" required></select></div></div>
+          </fieldset>
+          <fieldset class="schedule-field"><legend>Activity starts</legend>
+            <label for="activity-starts-date">Date</label><input id="activity-starts-date" type="date" aria-label="Activity starts date" required>
+            <div class="time-fields"><div><label for="activity-starts-hour">Hour (24h)</label><select id="activity-starts-hour" aria-label="Activity starts hour" required></select></div><div><label for="activity-starts-minute">Minute</label><select id="activity-starts-minute" aria-label="Activity starts minute" required></select></div></div>
+          </fieldset>
+          <fieldset class="schedule-field"><legend>Activity ends</legend>
+            <label for="activity-ends-date">Date</label><input id="activity-ends-date" type="date" aria-label="Activity ends date" required>
+            <div class="time-fields"><div><label for="activity-ends-hour">Hour (24h)</label><select id="activity-ends-hour" aria-label="Activity ends hour" required></select></div><div><label for="activity-ends-minute">Minute</label><select id="activity-ends-minute" aria-label="Activity ends minute" required></select></div></div>
+          </fieldset>
+        </div>
+        <p class="small muted">Registration must close before the activity starts.</p>
+        <p id="activity-save-status" class="notice" role="status" aria-live="polite" hidden></p>
+        <p class="small muted">Reviewers cannot see drafts. Submit the activity to add it to their review queue.</p>
+        <div class="actions draft-actions"><button id="save-draft" class="secondary" type="submit" value="save">Save draft</button><button id="submit-draft" class="primary" type="submit" value="submit">Save and submit for review</button></div>
+      </form>
+    </dialog>
+    <dialog id="activity-detail-dialog" class="wide-dialog" aria-labelledby="activity-detail-title">
+      <div class="section-heading"><h2 id="activity-detail-title">Activity details</h2><button id="close-detail" class="secondary compact" type="button">Close</button></div>
+      <div id="activity-detail-content"></div><p id="review-error" class="notice" role="alert" hidden></p>
+      <form id="review-form" hidden>
+        <label for="review-outcome">Decision</label><select id="review-outcome" name="decision" required><option value="">Select a decision</option><option value="APPROVE">Approve and publish</option><option value="REQUEST_CHANGES">Request changes</option><option value="REJECT">Reject</option></select>
+        <label for="review-comment">Comment <span id="comment-hint" class="muted">(optional for approval)</span></label><textarea id="review-comment" name="comment" maxlength="2000" rows="3"></textarea>
+        <button class="primary" type="submit">Confirm decision</button>
+      </form>
+    </dialog>
+  </main>
+  <footer><span>SWJTU · Campus Club</span></footer>
+  <div id="notice" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+</body>
+</html>

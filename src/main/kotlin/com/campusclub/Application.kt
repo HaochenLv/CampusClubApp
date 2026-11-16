@@ -1,50 +1,61 @@
 package com.campusclub
 
+import com.campusclub.activities.activityRoutes
+import com.campusclub.admin.adminRoutes
 import com.campusclub.auth.SessionStore
 import com.campusclub.auth.authRoutes
-import com.campusclub.data.AccountRepository
+import com.campusclub.clubs.clubRoutes
+import com.campusclub.data.*
+import com.campusclub.http.configureHttp
+import com.campusclub.registrations.registrationRoutes
+import com.campusclub.web.webRoutes
 import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
-import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
-import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import java.nio.file.Path
+import java.time.Clock
 
 fun main() {
-    // Bind to the loopback address so the server is accessible only on this Mac.
-    embeddedServer(
-        factory = Netty,
-        host = "127.0.0.1",
-        port = 8080,
-        module = { module() },
-    ).start(wait = true)
+    // Distinct applications keep admin routes out of the ordinary listener entirely.
+    val userHost = System.getenv("CAMPUS_CLUB_HOST").orEmpty().trim().ifBlank { "127.0.0.1" }
+    val users = embeddedServer(Netty, host = userHost, port = 8080) { module() }
+    val admin = embeddedServer(Netty, host = "127.0.0.1", port = 8081) { adminModule() }
+    try {
+        users.start(wait = false)
+        admin.start(wait = true)
+    } finally {
+        admin.stop(500, 2000)
+        users.stop(500, 2000)
+    }
 }
 
-// Both the real server and the test application use the same route configuration.
-fun Application.module(
-    databasePath: Path = Path.of(System.getenv("CAMPUS_CLUB_DB") ?: "data/campus_club.db"),
-    sessions: SessionStore = SessionStore(),
-) {
+fun Application.module(databasePath: Path = Database.defaultPath(), sessions: SessionStore = SessionStore(), clock: Clock = Clock.systemUTC()) {
     val accounts = AccountRepository(databasePath)
-    install(ContentNegotiation) {
-        json()
-    }
-
+    val database = Database(databasePath)
+    val clubs = ClubRepository(database)
+    val activities = ActivityRepository(database, clock)
+    val registrations = RegistrationRepository(database, clock)
+    configureHttp()
     routing {
-        get("/health") {
-            // This fixed response only confirms that the server can handle requests.
-            call.respondText(
-                text = """{"status":"ok"}""",
-                contentType = ContentType.Application.Json,
-                status = HttpStatusCode.OK,
-            )
-        }
+        get("/health") { call.respondText("""{"status":"ok"}""", ContentType.Application.Json) }
         authRoutes(accounts, sessions)
+        clubRoutes(accounts, clubs, sessions)
+        activityRoutes(accounts, activities, sessions)
+        registrationRoutes(accounts, registrations, sessions)
+        webRoutes(admin = false)
+    }
+}
+
+fun Application.adminModule(databasePath: Path = Database.defaultPath(), sessions: SessionStore = SessionStore()) {
+    val database = Database(databasePath)
+    val accounts = AccountRepository(databasePath)
+    configureHttp()
+    routing {
+        adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions)
+        webRoutes(admin = true)
     }
 }

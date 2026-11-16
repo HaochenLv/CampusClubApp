@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.campusclub"
-version = "0.2.0"
+version = "0.5.0"
 
 repositories {
     mavenCentral()
@@ -17,6 +17,7 @@ dependencies {
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")
     implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
+    implementation("io.ktor:ktor-server-status-pages:$ktorVersion")
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
     implementation("org.xerial:sqlite-jdbc:3.53.4.0")
     runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
@@ -39,4 +40,11 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.register<JavaExec>("initAdmin") {
+    group = "application"
+    description = "Create the local administrator once and save initial credentials locally."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("com.campusclub.admin.InitAdminKt")
 }

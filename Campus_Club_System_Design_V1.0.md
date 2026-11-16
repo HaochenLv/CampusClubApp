@@ -7,7 +7,7 @@
 
 ## 1. 目标与范围
 
-Campus Club 是面向学生、社团组织者和审核教师的校园活动管理 Web App。系统允许在 iPhone、Android 和桌面浏览器中使用；由运行在 MacBook Air M4 上的 Kotlin/Ktor 服务器统一处理业务和保存数据。最高管理员在 MacBook 的本机管理后台操作。
+Campus Club 是面向学生、教师、社团组织者和审核人的校园活动管理 Web App。系统允许在 iPhone、Android 和桌面浏览器中使用；由运行在 MacBook Air M4 上的 Kotlin/Ktor 服务器统一处理业务和保存数据。最高管理员在 MacBook 的本机管理后台操作。
 
 设计目标：**真实可运行、权限明确、数据一致、容易演示、方便一步步开发**。规模假设为少量演示用户和少量社团，暂不追求高可用、大并发或真实学校系统接入。
 
@@ -45,7 +45,7 @@ Campus Club 是面向学生、社团组织者和审核教师的校园活动管�
 
 身份认证与业务授权分开。模拟学校身份表负责核对**演示账号与演示密码**；Campus Club 负责账号是否可用及在某个社团拥有的角色。**禁止收集或使用真实学校统一认证密码。**
 
-普通学生无需成为社团成员即可报名公开活动。学生可以同时是多个社团的 Organiser；教师可以是多个社团的 Reviewer。Organiser 和 Reviewer 权限只对所关联的社团生效。默认 Student/Teacher 身份并不自动获得社团管理权限。
+普通学生无需成为社团成员即可报名公开活动。学生和教师均可被授予 Organiser 或 Reviewer 角色，也可以在多个社团拥有这些角色。Organiser 和 Reviewer 权限只对所关联的社团生效。默认 Student/Teacher 身份并不自动获得社团管理权限。
 
 ### 2.2 Super Admin 管理
 
@@ -73,7 +73,7 @@ flowchart TB
 
 1. 仅 Super Admin 创建社团，指定初始 Organiser 和 Reviewer。
 2. 一个社团可以有**多名 Organiser**，彼此权限相同；都能管理本社团活动，但不能自行授权其他人。
-3. 一个社团可以有**多名 Reviewer**。同一份审核申请由最先成功提交决定的一名老师完成；其他人不能覆盖该决定。
+3. 一个社团可以有**多名 Reviewer**。同一份审核申请由最先成功提交决定的一名 Reviewer完成；其他人不能覆盖该决定。
 4. Super Admin 可停用社团。停用后不能发布或接受新的活动申请；**尚未开始的活动自动取消**，待审核申请失效，学生得到重要通知。既有历史保留。
 5. 重新启用社团不会自动恢复已取消活动。已经开始的活动暂不自动取消，属于当前设计默认规则。
 
@@ -140,7 +140,7 @@ stateDiagram-v2
 
 ## 7. 通知与邮件
 
-1. **重要事件**（活动取消、时间/地点等重大变更、重新报名、教师审核结果）生成面向相关用户的站内通知，可选同步发送邮件。
+1. **重要事件**（活动取消、时间/地点等重大变更、重新报名、审核结果）生成面向相关用户的站内通知，可选同步发送邮件。
 2. 用户登录后，未确认的通知置顶显示；点击 `I Understand` 后**仅对该用户隐藏**，并记录确认时间。服务器仍保存历史。
 3. 通过 `email_outbox` 记录待发送邮件及重试情况；邮件发送失败不应使活动取消或审核事务回滚。
 4. 不做“活动开始前 1 小时/1 天提醒”，也暂不做 Web Push。
@@ -170,7 +170,7 @@ erDiagram
 | `university_identities` | `id`, `account_type`, `campus_number`, `full_name`, `college/department`, `grade/major/title`, `phone`, `email`, `password_hash`; `(account_type, campus_number)` 唯一 |
 | `app_users` | `id`, `identity_id` 唯一 FK, `status`（Active/Suspended） |
 | `clubs` | `id`, `name`, `description`, `status`（Active/Inactive） |
-| `club_roles` | `club_id`, `user_id`, `role`（Organiser/Reviewer）；三元组唯一；Reviewer 须是 Teacher |
+| `club_roles` | `club_id`, `user_id`, `role`（Organiser/Reviewer）；三元组唯一；Student 和 Teacher 均可获得任一角色 |
 | `activities` | `id`, `club_id`, `published_version_id`（可空）, `lifecycle_status`（Active/Cancelled）, `cancel_reason`, `cancelled_at` |
 | `activity_versions` | `id`, `activity_id`, `version_no`, 活动完整字段快照、`review_status`、`created_by` |
 | `review_decisions` | `id`, `version_id` 唯一, `reviewer_id`, `decision`, `comment`, `decided_at` |

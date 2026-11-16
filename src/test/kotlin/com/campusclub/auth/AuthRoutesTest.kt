@@ -39,9 +39,11 @@ class AuthRoutesTest {
     fun `demo students and teacher receive their own profiles`() = testApplication {
         configureApplication()
         val credentials = listOf(
-            LoginRequest(AccountType.STUDENT, "S1001", "StudentDemo123!"),
-            LoginRequest(AccountType.STUDENT, "S1002", "StudentDemo456!"),
-            LoginRequest(AccountType.TEACHER, "T2001", "TeacherDemo123!"),
+            LoginRequest(AccountType.STUDENT, "s1", "123"),
+            LoginRequest(AccountType.STUDENT, "s2", "123"),
+            LoginRequest(AccountType.TEACHER, "t1", "123"),
+            LoginRequest(AccountType.STUDENT, " S1 ", "123"),
+            LoginRequest(AccountType.TEACHER, "T1", "123"),
         )
         val ids = mutableSetOf<Long>()
         for (credentialsForUser in credentials) {
@@ -50,7 +52,7 @@ class AuthRoutesTest {
             assertEquals(ContentType.Application.Json, login.contentType()?.withoutParameters())
             val user = Json.decodeFromString<UserProfile>(login.bodyAsText())
             assertEquals(credentialsForUser.accountType, user.accountType)
-            assertEquals(credentialsForUser.campusNumber, user.campusNumber)
+            assertEquals(credentialsForUser.campusNumber.trim().lowercase(), user.campusNumber)
             assertEquals("ACTIVE", user.status)
             assertFalse(login.bodyAsText().contains("password", ignoreCase = true))
             ids.add(user.id)
@@ -67,7 +69,7 @@ class AuthRoutesTest {
     fun `missing and forged sessions cannot access a profile`() = testApplication {
         configureApplication()
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/users/me").status)
-        for (token in listOf("1", "S1001", "not-a-real-session")) {
+        for (token in listOf("1", "s1", "not-a-real-session")) {
             val response = client.get("/api/v1/users/me") {
                 header(HttpHeaders.Cookie, "campus_session=$token")
             }
@@ -80,9 +82,9 @@ class AuthRoutesTest {
     fun `wrong password unknown account and wrong identity type share the same error`() = testApplication {
         configureApplication()
         for (request in listOf(
-            LoginRequest(AccountType.STUDENT, "S1001", "wrong"),
-            LoginRequest(AccountType.STUDENT, "S9999", "StudentDemo123!"),
-            LoginRequest(AccountType.TEACHER, "S1001", "StudentDemo123!"),
+            LoginRequest(AccountType.STUDENT, "s1", "wrong"),
+            LoginRequest(AccountType.STUDENT, "S9999", "123"),
+            LoginRequest(AccountType.TEACHER, "s1", "123"),
         )) {
             val response = client.login(request)
             assertEquals(HttpStatusCode.Unauthorized, response.status)
@@ -96,10 +98,10 @@ class AuthRoutesTest {
         configureApplication()
         val invalidBodies = listOf(
             "{", "{}",
-            """{"accountType":"ADMIN","campusNumber":"S1001","password":"test"}""",
+            """{"accountType":"ADMIN","campusNumber":"s1","password":"test"}""",
             Json.encodeToString(LoginRequest(AccountType.STUDENT, "", "password")),
-            Json.encodeToString(LoginRequest(AccountType.STUDENT, "S1001", "")),
-            Json.encodeToString(LoginRequest(AccountType.STUDENT, "S1001", "x".repeat(129))),
+            Json.encodeToString(LoginRequest(AccountType.STUDENT, "s1", "")),
+            Json.encodeToString(LoginRequest(AccountType.STUDENT, "s1", "x".repeat(129))),
         )
         for (body in invalidBodies) {
             val response = client.post("/api/v1/auth/login") {
@@ -112,7 +114,7 @@ class AuthRoutesTest {
         }
         val wrongType = client.post("/api/v1/auth/login") {
             contentType(ContentType.Text.Plain)
-            setBody("S1001")
+            setBody("s1")
         }
         assertEquals(HttpStatusCode.UnsupportedMediaType, wrongType.status)
     }
@@ -130,7 +132,7 @@ class AuthRoutesTest {
         assertFalse(cookieHeader.contains("Secure", ignoreCase = true))
 
         val otherCookie = client.login(
-            LoginRequest(AccountType.TEACHER, "T2001", "TeacherDemo123!"),
+            LoginRequest(AccountType.TEACHER, "t1", "123"),
         ).sessionCookie()
         val replacement = client.login(cookie = firstCookie).sessionCookie()
         assertNotEquals(firstCookie, replacement)
@@ -205,7 +207,7 @@ class AuthRoutesTest {
             val response = client.post("/api/v1/auth/login") {
                 header(HttpHeaders.Origin, origin)
                 contentType(ContentType.Application.Json)
-                setBody(Json.encodeToString(LoginRequest(AccountType.STUDENT, "S1001", "StudentDemo123!")))
+                setBody(Json.encodeToString(LoginRequest(AccountType.STUDENT, "s1", "123")))
             }
             assertEquals(HttpStatusCode.Forbidden, response.status)
             assertNull(response.headers[HttpHeaders.SetCookie])
@@ -230,7 +232,7 @@ class AuthRoutesTest {
     }
 
     private suspend fun HttpClient.login(
-        request: LoginRequest = LoginRequest(AccountType.STUDENT, "S1001", "StudentDemo123!"),
+        request: LoginRequest = LoginRequest(AccountType.STUDENT, "s1", "123"),
         cookie: String? = null,
     ): HttpResponse = post("/api/v1/auth/login") {
         contentType(ContentType.Application.Json)

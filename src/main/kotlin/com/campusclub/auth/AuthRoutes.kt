@@ -1,8 +1,10 @@
 package com.campusclub.auth
 
 import com.campusclub.data.AccountRepository
+import com.campusclub.http.ApiException
+import com.campusclub.http.acceptLocalOrigin
+import com.campusclub.http.setSessionCookie
 import io.ktor.http.ContentType
-import io.ktor.http.Cookie
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -19,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val SESSION_COOKIE = "campus_session"
-private val campusNumberPattern = Regex("[A-Z0-9]{1,32}")
+private val campusNumberPattern = Regex("[a-z0-9]{1,32}")
 
 fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
     // Unknown accounts still perform a password hash check and use the same error response.
@@ -39,14 +41,15 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid login request."))
                 return@post
             }
-            if (!campusNumberPattern.matches(request.campusNumber) || request.password.length !in 1..128) {
+            val campusNumber = request.campusNumber.trim().lowercase()
+            if (!campusNumberPattern.matches(campusNumber) || request.password.length !in 1..128) {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid login request."))
                 return@post
             }
 
             // JDBC blocks a thread; keep database work away from the server's request threads.
             val account = withContext(Dispatchers.IO) {
-                accounts.findForLogin(request.accountType, request.campusNumber)
+                accounts.findForLogin(request.accountType, campusNumber)
             }
             val passwordMatches = withContext(Dispatchers.Default) {
                 PasswordHasher.verify(request.password, account?.passwordHash ?: dummyHash)
@@ -62,21 +65,13 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
 
             // Each successful login replaces this browser's previous session identifier.
             sessions.invalidate(call.request.cookies[SESSION_COOKIE])
-            call.setSessionCookie(sessions.create(account.profile.id))
+            call.setSessionCookie(SESSION_COOKIE, sessions.create(account.profile.id))
             call.respond(HttpStatusCode.OK, account.profile)
         }
 
         get("/users/me") {
             call.response.header(HttpHeaders.CacheControl, "no-store")
-            val token = call.request.cookies[SESSION_COOKIE]
-            val userId = sessions.findUserId(token)
-            val user = userId?.let { withContext(Dispatchers.IO) { accounts.findUserById(it) } }
-            if (user == null || user.status != "ACTIVE") {
-                sessions.invalidate(token)
-                if (token != null) call.setSessionCookie("", clear = true)
-                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Authentication required."))
-                return@get
-            }
+            val user = call.requireUser(accounts, sessions)
             call.respond(user)
         }
 
@@ -85,33 +80,21 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
             if (!call.acceptLocalOrigin()) return@post
             // Removing the server record also rejects replay of a copied, old cookie.
             sessions.invalidate(call.request.cookies[SESSION_COOKIE])
-            call.setSessionCookie("", clear = true)
+            call.setSessionCookie(SESSION_COOKIE, "", clear = true)
             call.respond(HttpStatusCode.NoContent)
         }
     }
 }
 
-private fun ApplicationCall.setSessionCookie(token: String, clear: Boolean = false) {
-    response.cookies.append(
-        Cookie(
-            name = SESSION_COOKIE,
-            value = token,
-            maxAge = if (clear) 0 else SessionStore.LIFETIME_SECONDS,
-            path = "/",
-            httpOnly = true,
-            // M1 runs over local HTTP. HTTPS deployment must use a Secure cookie.
-            secure = false,
-            extensions = mapOf("SameSite" to "Strict"),
-        ),
-    )
-}
-
-private suspend fun ApplicationCall.acceptLocalOrigin(): Boolean {
-    val origin = request.headers[HttpHeaders.Origin]
-    val allowedOrigins = setOf("http://127.0.0.1:8080", "http://localhost:8080")
-    if ((origin != null && origin !in allowedOrigins) || request.headers["Sec-Fetch-Site"] == "cross-site") {
-        respond(HttpStatusCode.Forbidden, ErrorResponse("Cross-origin requests are not allowed."))
-        return false
+// Check account status on every protected request, even when the session is still valid.
+suspend fun ApplicationCall.requireUser(accounts: AccountRepository, sessions: SessionStore): UserProfile {
+    val token = request.cookies[SESSION_COOKIE]
+    val id = sessions.findUserId(token)
+    val user = id?.let { withContext(Dispatchers.IO) { accounts.findUserById(it) } }
+    if (user == null || user.status != "ACTIVE") {
+        sessions.invalidate(token)
+        if (token != null) setSessionCookie(SESSION_COOKIE, "", clear = true)
+        throw ApiException(HttpStatusCode.Unauthorized, "Authentication required.")
     }
-    return true
+    return user
 }

@@ -11,6 +11,7 @@ out/
 *.db-wal
 *.db-journal
 *.cookies
+admin-initial-password.txt
 
 # IntelliJ IDEA settings
 .idea/

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration · Campus Club</title>
+  <link rel="icon" href="/assets/swjtu-emblem.png"><link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/experience.css">
+  <script type="module" src="/assets/admin.js"></script>
+</head>
+<body class="admin-page">
+  <header class="site-header"><a class="brand" href="/admin/" aria-label="Administration home"><span class="university-lockup" role="img" aria-label="西南交通大学 · Southwest Jiaotong University"></span><span class="brand-copy"><strong>Campus Club</strong><small>社团活动管理系统</small></span></a><div class="header-actions"><span class="badge">Administration</span><button id="logout" class="secondary compact" hidden>Sign out</button></div></header>
+  <main>
+    <button id="retry" class="secondary" hidden>Try again</button>
+    <section id="login-view" class="auth-layout" hidden>
+      <div class="auth-form-wrap"><form id="login-form" class="auth-form"><p class="eyebrow">ADMINISTRATION</p><h2>Welcome back</h2><p class="auth-subtitle">Sign in to manage Campus Club.</p><label for="username">Username</label><input id="username" name="username" autocomplete="username" value="admin" maxlength="64" required><label for="password">Password</label><div class="password-field"><input id="password" name="password" aria-describedby="login-error" type="password" autocomplete="current-password" maxlength="128" required><button id="toggle-password" type="button" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button></div><p id="login-error" class="notice login-error" role="alert" hidden></p><button class="primary auth-submit" type="submit">Sign in <span aria-hidden="true">→</span></button></form></div>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>Club management</h1><p class="muted">Create a club. Assign its organisers and reviewers.</p></div><div class="actions"><button id="refresh" class="secondary">Refresh</button><button id="new-club" class="primary">+ New club</button></div></div>
+      <div class="admin-layout"><section><div class="section-heading"><h2>All clubs</h2><span id="club-count" class="muted"></span></div><div id="club-list" class="club-list"></div></section><section id="club-detail" class="panel" tabindex="-1"><p class="muted">Select a club to manage access.</p></section></div>
+      <details class="audit"><summary>Recent administrator activity</summary><button id="load-audit" class="secondary compact">Load activity</button><div id="audit-list"></div></details>
+    </section>
+    <dialog id="create-dialog" aria-labelledby="create-title">
+      <div class="section-heading"><h2 id="create-title">Create a club</h2><button id="close-dialog" class="secondary compact" aria-label="Close new club form">Close</button></div>
+      <p class="muted">Choose the first organiser and reviewer. Students and teachers can hold either role.</p><p id="create-error" role="alert" class="notice" hidden></p>
+      <form id="create-form"><label for="club-name">Club name</label><input id="club-name" name="name" maxlength="100" required><label for="description">Description <span class="muted">(optional)</span></label><textarea id="description" name="description" maxlength="2000" rows="3"></textarea><label for="organiser">Initial organiser</label><select id="organiser" name="organiserId" required></select><label for="reviewer">Initial reviewer</label><select id="reviewer" name="reviewerId" required></select><button class="primary" type="submit">Create club</button></form>
+    </dialog>
+  </main>
+  <footer><span>SWJTU · Campus Club</span></footer>
+  <div id="notice" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+</body>
+</html>
