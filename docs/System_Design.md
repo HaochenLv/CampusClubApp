@@ -1,5 +1,7 @@
 # Campus Club 当前系统设计
 
+[English](System_Design.en.md) · **简体中文**
+
 第 15 组
 
 Campus Club 把社团活动提交、审核发布、学生报名和后续通知连在一起。学生和教师使用模拟校内账号登录，组织者和审核权限按社团分配。
