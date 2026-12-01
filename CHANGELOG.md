@@ -1,6 +1,6 @@
 # Campus Club version history
 
-The first two entries are tagged releases. The later entries are milestones in the LAN edition. Commit links identify the snapshots used for each entry.
+The first two entries are tagged releases. The later entries are project milestones. Commit links identify the snapshots used for each entry.
 
 ## 2026-10-27 — Ktor startup and simulated sign-in
 
@@ -17,15 +17,15 @@ The first two entries are tagged releases. The later entries are milestones in t
 
 [M2–M4 snapshot `d28cf3a`](https://github.com/HaochenLv/CampusClubApp/tree/d28cf3a)
 
-## 2026-11-16 — Activities after publication and LAN access
+## 2026-11-16 — Activity changes and browser checks
 
 - **M5** added reviewed edits to published activities, cancellation and registration rounds for capacity changes.
 - **M6** added personal notices, acknowledgement history and an optional SMTP queue.
-- **M7–M8** added the LAN launch script, responsive pages, and four-role acceptance checks. The administrative listener stays bound to the host's loopback address.
+- **M7–M8** added responsive pages and four-role acceptance checks.
 
-[LAN snapshot `27d5f23`](https://github.com/HaochenLv/CampusClubApp/tree/27d5f23)
+[Snapshot `27d5f23`](https://github.com/HaochenLv/CampusClubApp/tree/27d5f23)
 
-## 2026-12-01 — LAN edition 0.6.0
+## 2026-12-01 — Version 0.6.0
 
 - Added club announcements, personal booking reminders and deletion of saved drafts and activities.
 - Added a dedicated administrator club page with activity management and retained the overall activity list.
@@ -36,7 +36,7 @@ The first two entries are tagged releases. The later entries are milestones in t
 
 ## 2026-12-01 — Repository cleanup
 
-- Updated the README to match the LAN edition and collected milestone notes in this file.
+- Updated the README to match version 0.6.0, added a Simplified Chinese entry, and collected milestone notes in this file.
 - Removed the superseded M3 and M4 guides, an unused login image and inactive CSS rules. The original milestone files are available in the M2–M4 snapshot.
 - Reused the shared HTTP checks in the sign-in routes and the existing database instance during startup. The 73-test suite and the four-role browser workflow passed again, including mobile sign-in and activity list updates.
 
@@ -49,4 +49,4 @@ The first two entries are tagged releases. The later entries are milestones in t
 | Bookings and activity changes | Deadline and capacity rules, duplicate requests, last-place concurrency, cancellation and history |
 | Notifications and persistence | Reminders, announcement permissions, SMTP retries, restart and schema upgrades |
 
-Run `./gradlew test` to reproduce the automated checks. See the [LAN acceptance record](docs/LAN_Acceptance.md) for the browser walkthrough and outcomes. Mobile-width Chrome checks are recorded there. Physical iPhone and Android checks are still pending.
+Run `./gradlew test` to reproduce the automated checks. See the [acceptance record](docs/LAN_Acceptance.md) for the browser walkthrough and outcomes. Mobile-width Chrome checks are recorded there. Physical iPhone and Android checks are still pending.
