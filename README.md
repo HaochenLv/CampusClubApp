@@ -71,9 +71,11 @@ All four demo accounts use the password `123`.
 
 Run `./gradlew test` and open `build/reports/tests/test/index.html`. Run `./gradlew build` to test and build the application.
 
+The 73 automated tests and four-role browser walkthrough passed. The team also confirmed successful tests on iPhone and Android devices.
+
 - [Version history and test summary](CHANGELOG.md)
 - [Acceptance record and browser checks](docs/LAN_Acceptance.md)
-- [Current system design (Chinese)](docs/System_Design.md)
+- [System architecture and database ER diagram (Chinese)](docs/System_Design.md)
 
 ## Image credits
 

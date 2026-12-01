@@ -53,10 +53,10 @@ Mac 桌面测试版也可以双击 **启动 Campus Club.command**，并保持终
 
 页面用 HTML、CSS 和 JavaScript 实现。Kotlin 和 Ktor 负责会话、权限和业务校验。SQLite 保存社团、活动版本、审核决定、报名和通知。审批发布和报名名额检查在数据库事务中完成。
 
-最近一次完整回归通过 **73 项自动化测试**，也做了四个角色的 Chrome 联测。运行 `./gradlew test` 可复查，测试报告在 `build/reports/tests/test/index.html`。
+**73 项自动化测试**和四角色 Chrome 联测均通过。小组确认 **iPhone 和 Android 真机测试均通过**。运行 `./gradlew test` 可复查自动化结果，报告在 `build/reports/tests/test/index.html`。
 
 - [版本演进和测试摘要](CHANGELOG.md)
 - [功能验收记录与演示流程](docs/LAN_Acceptance.md)
-- [当前系统设计](docs/System_Design.md)
+- [项目架构图与数据库 ER 图](docs/System_Design.md)
 
 校徽和校名标识属于西南交通大学，项目使用本地图片文件。[校徽来源](https://xcb.swjtu.edu.cn/newdDetails.jsp?urltype=news.NewsContentUrl&wbnewsid=2279&wbtreeid=1733) · [校名标识来源](https://swjtu.edu.cn/images/logo.png)

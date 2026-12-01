@@ -1,6 +1,6 @@
 # Campus Club version history
 
-The first two entries are tagged releases. The later entries are project milestones. Commit links identify the snapshots used for each entry.
+The first two entries are tagged releases. Later entries describe the features delivered in each project snapshot.
 
 ## 2026-10-27 — Ktor startup and simulated sign-in
 
@@ -11,17 +11,17 @@ The first two entries are tagged releases. The later entries are project milesto
 
 ## 2026-11-16 — Club roles, review and registration
 
-- **M2** introduced the local administrator, club creation and per-club organiser and reviewer permissions.
-- **M3** added drafts, submission, review decisions and publication of approved versions. The milestone's recorded suite passed **41 tests**.
-- **M4** added registration and withdrawal, deadline and capacity checks, and a student's booking list. Registration tests cover repeat requests and competition for the final place.
+- Introduced the administrator, club creation and per-club organiser and reviewer permissions.
+- Added drafts, submission, review decisions and publication of approved versions. The review milestone's recorded suite passed **41 tests**.
+- Added registration, withdrawal and the student's booking list. Registration tests cover repeat requests and competition for the final place.
 
-[M2–M4 snapshot `d28cf3a`](https://github.com/HaochenLv/CampusClubApp/tree/d28cf3a)
+[Club roles, review and registration snapshot `d28cf3a`](https://github.com/HaochenLv/CampusClubApp/tree/d28cf3a)
 
 ## 2026-11-16 — Activity changes and browser checks
 
-- **M5** added reviewed edits to published activities, cancellation and registration rounds for capacity changes.
-- **M6** added personal notices, acknowledgement history and an optional SMTP queue.
-- **M7–M8** added responsive pages and four-role acceptance checks.
+- Added reviewed edits to published activities, cancellation and registration rounds for capacity changes.
+- Added personal notices, acknowledgement history and an optional SMTP queue.
+- Added responsive pages and four-role acceptance checks.
 
 [Snapshot `27d5f23`](https://github.com/HaochenLv/CampusClubApp/tree/27d5f23)
 
@@ -34,11 +34,11 @@ The first two entries are tagged releases. The later entries are project milesto
 
 [Activity and live-update snapshot `f671fe2`](https://github.com/HaochenLv/CampusClubApp/tree/f671fe2) · [Group 15 responsibilities `46efec9`](https://github.com/HaochenLv/CampusClubApp/tree/46efec9)
 
-## 2026-12-01 — Repository cleanup
+## 2026-12-01 — Project documentation and verification
 
-- Updated the README to match version 0.6.0, added a Simplified Chinese entry, and collected milestone notes in this file.
-- Removed the superseded M3 and M4 guides, an unused login image and inactive CSS rules. The original milestone files are available in the M2–M4 snapshot.
-- Reused the shared HTTP checks in the sign-in routes and the existing database instance during startup. The 73-test suite and the four-role browser workflow passed again, including mobile sign-in and activity list updates.
+- Published English and Simplified Chinese project introductions, a system architecture diagram and a database ER diagram.
+- Consolidated login request checks and reused the database instance during startup. The 73-test suite and the four-role browser workflow passed again.
+- The team confirmed successful tests on both iPhone and Android devices.
 
 ## Current checks
 
@@ -49,4 +49,4 @@ The first two entries are tagged releases. The later entries are project milesto
 | Bookings and activity changes | Deadline and capacity rules, duplicate requests, last-place concurrency, cancellation and history |
 | Notifications and persistence | Reminders, announcement permissions, SMTP retries, restart and schema upgrades |
 
-Run `./gradlew test` to reproduce the automated checks. See the [acceptance record](docs/LAN_Acceptance.md) for the browser walkthrough and outcomes. Mobile-width Chrome checks are recorded there. Physical iPhone and Android checks are still pending.
+Run `./gradlew test` to reproduce the automated checks. The [acceptance record](docs/LAN_Acceptance.md) covers the four-role browser walkthrough, mobile-width Chrome checks and device test results.
