@@ -73,6 +73,7 @@ Run `./gradlew test` and open `build/reports/tests/test/index.html`. Run `./grad
 
 The 73 automated tests and four-role browser walkthrough passed. The team also confirmed successful tests on iPhone and Android devices.
 
+- [Group 15 work log (Chinese)](docs/Work_Log.md)
 - [Development history and test summary](CHANGELOG.md)
 - [Acceptance record and browser checks](docs/LAN_Acceptance.md)
 - [System architecture and database ER diagram (Chinese)](docs/System_Design.md)
