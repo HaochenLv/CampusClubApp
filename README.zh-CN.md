@@ -57,6 +57,6 @@ Mac 桌面测试版也可以双击 **启动 Campus Club.command**，并保持终
 
 - [版本演进和测试摘要](CHANGELOG.md)
 - [功能验收记录与演示流程](docs/LAN_Acceptance.md)
-- [原始系统设计](Campus_Club_System_Design_V1.0.md)
+- [当前系统设计](docs/System_Design.md)
 
 校徽和校名标识属于西南交通大学，项目使用本地图片文件。[校徽来源](https://xcb.swjtu.edu.cn/newdDetails.jsp?urltype=news.NewsContentUrl&wbnewsid=2279&wbtreeid=1733) · [校名标识来源](https://swjtu.edu.cn/images/logo.png)

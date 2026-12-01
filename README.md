@@ -73,7 +73,7 @@ Run `./gradlew test` and open `build/reports/tests/test/index.html`. Run `./grad
 
 - [Version history and test summary](CHANGELOG.md)
 - [Acceptance record and browser checks](docs/LAN_Acceptance.md)
-- [Original system design](Campus_Club_System_Design_V1.0.md)
+- [Current system design (Chinese)](docs/System_Design.md)
 
 ## Image credits
 
