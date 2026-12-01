@@ -1,10 +1,10 @@
 # Campus Club
 
-A campus club activity management system developed incrementally.
+Campus Club is Group 15's Software Engineering mini project for campus club activities. It is a responsive web app built with Kotlin, Ktor and SQLite.
 
 ## LAN edition · 0.6.0
 
-Students can find an activity, register, and check their bookings on the same Wi-Fi. Organisers manage drafts, participants, changes and cancellations. Reviewers can compare submissions and revisit decisions. The Mac administrator manages activities, clubs, roles and account access.
+Students can discover activities, register from the activity card, view their bookings and set reminders on the same Wi-Fi. Organisers manage drafts, participants, changes and cancellations. Reviewers compare versions and approve, return or reject submissions. The local administrator manages clubs, activities and account access.
 
 | Milestone | Implemented scope |
 | --- | --- |
@@ -12,10 +12,23 @@ Students can find an activity, register, and check their bookings on the same Wi
 | M3–M4 | Activity drafts, review, publication, booking and withdrawal |
 | M5 | Changes after publication, cancellation and registration rounds |
 | M6 | Personal notices, acknowledgement, optional SMTP delivery and retries |
-| M7 | Responsive LAN site, activity links, app manifest and offline landing in a secure context |
+| M7 | Responsive LAN site, app manifest and offline landing in a secure context |
 | M8 | Requirement mapping, four-role walkthrough and regression evidence |
 
-Students can register on the Discover card. Club announcements and personal in-app reminders are available on the LAN. See the [LAN acceptance record](docs/LAN_Acceptance.md).
+The LAN edition also supports club announcements. The [LAN acceptance record](docs/LAN_Acceptance.md) covers the four-role walkthrough and test evidence.
+
+## Group 15 team responsibilities
+
+Each member is the main point of contact for a set of features. Members coordinate the parts that connect through the UI, API and database and test those flows together.
+
+| Member | Main responsibilities | Coordination and documentation |
+| --- | --- | --- |
+| **Haochen Lv** | Account sign-in and session handling, activity validation, and the submission and review workflow | Project coordination, GitHub repository management and meeting notes |
+| **Sicheng Huang** | SQLite data model and persistence, registration and withdrawal rules, capacity and deadline checks, and reminder data | Document the data model and verify duplicate registration handling and restart persistence |
+| **Han Luo** | Student interface for activity browsing, title search, activity details, direct registration and My activities | Shared interface conventions and local image assets |
+| **Yusong Chen** | Organiser interface for drafting, submitting, editing and cancelling activities, and viewing participants | Coordinate cross-testing and maintain test evidence, Wiki content and demo notes |
+
+Haochen and Yusong cross-test the organiser and reviewer flow from draft to publication. Sicheng and Han cross-test registration, booking history and reminders from the student interface through to SQLite. Each member records reproducible checks for their module. The team reviews progress and blockers at regular check-ins and shares upkeep of the project records.
 
 ## Requirements
 
