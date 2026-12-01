@@ -1,7 +1,8 @@
-import { $, api, node, notice, showSession, report, busy, button, empty, clearLoginError, showLoginError, closeAccountMenu, configureLoginControls } from './common.js';
+import { $, api, node, notice, showSession, report, busy, button, empty, clearLoginError, showLoginError, closeAccountMenu, configureLoginControls, configureAutoRefresh, sameData } from './common.js';
 import { configureActivities, loadActivityViews, openClubManagement } from './activities.js';
 
 const roleName = role => role === 'ORGANISER' ? 'Organiser' : 'Reviewer';
+let displayedProfile = null;
 function renderClubs(roles) {
   const clubs = [...new Map(roles.map(role => [role.clubId, {id:role.clubId, name:role.clubName}])).values()];
   $('club-count').textContent = `${clubs.length} ${clubs.length === 1 ? 'club' : 'clubs'}`;
@@ -29,16 +30,28 @@ function renderProfile(user, roles) {
     $('profile-roles').append(row);
   });
 }
-async function openDashboard(user) {
+function renderIdentity(user) {
   $('identity').textContent = user.fullName;
   $('account-name').textContent = user.fullName;
   $('account-meta').textContent = `${user.accountType === 'STUDENT' ? 'Student' : 'Teacher'} · ${user.campusNumber}`;
   $('account-avatar').textContent = user.fullName.trim().split(/\s+/).map(part => part[0]).slice(0,2).join('').toUpperCase();
+}
+async function openDashboard(user) {
+  renderIdentity(user);
   showSession(true);
-  const roles = await api('/api/v1/users/me/roles');
-  renderClubs(roles); renderProfile(user, roles);
-  await loadActivityViews(roles, user);
+  await loadDashboard(user);
   notice();
+}
+async function loadDashboard(user, canApply = null) {
+  const roles = await api('/api/v1/users/me/roles');
+  if (canApply && !canApply()) return;
+  const profile = {user, roles};
+  if (canApply && !sameData(displayedProfile?.user, user)) renderIdentity(user);
+  if (!canApply || !sameData(displayedProfile, profile)) {
+    renderClubs(roles); renderProfile(user, roles);
+    displayedProfile = profile;
+  }
+  await loadActivityViews(roles, user, canApply);
 }
 async function restore() {
   $('retry').hidden = true;
@@ -87,6 +100,10 @@ $('account-panel').addEventListener('click', event => {
   if (event.target.closest('button')) closeAccountMenu();
 });
 configureActivities(async () => openDashboard(await api('/api/v1/users/me')));
+configureAutoRefresh(async canApply => {
+  const user = await api('/api/v1/users/me');
+  if (canApply()) await loadDashboard(user, canApply);
+});
 restore();
 
 if (window.isSecureContext && 'serviceWorker' in navigator) {

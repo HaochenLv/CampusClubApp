@@ -11,6 +11,7 @@ import com.campusclub.registrations.registrationRoutes
 import com.campusclub.web.webRoutes
 import com.campusclub.notifications.notificationRoutes
 import com.campusclub.notifications.startMailDelivery
+import com.campusclub.notifications.startReminderDelivery
 import io.ktor.http.ContentType
 import io.ktor.server.application.Application
 import io.ktor.server.engine.embeddedServer
@@ -42,13 +43,15 @@ fun Application.module(databasePath: Path = Database.defaultPath(), sessions: Se
     val clubs = ClubRepository(database, clock)
     val activities = ActivityRepository(database, clock)
     val registrations = RegistrationRepository(database, clock)
+    val reminders = ReminderRepository(database, clock)
+    startReminderDelivery(reminders)
     configureHttp()
     routing {
         get("/health") { call.respondText("""{"status":"ok"}""", ContentType.Application.Json) }
         authRoutes(accounts, sessions)
         clubRoutes(accounts, clubs, sessions)
         activityRoutes(accounts, activities, sessions)
-        registrationRoutes(accounts, registrations, sessions)
+        registrationRoutes(accounts, registrations, reminders, sessions)
         notificationRoutes(accounts, NotificationRepository(database, clock), sessions)
         webRoutes(admin = false)
     }
@@ -59,7 +62,7 @@ fun Application.adminModule(databasePath: Path = Database.defaultPath(), session
     val accounts = AccountRepository(databasePath)
     configureHttp()
     routing {
-        adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions, AccountAdministration(database))
+        adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions, AccountAdministration(database), ActivityRepository(database))
         webRoutes(admin = true)
     }
 }

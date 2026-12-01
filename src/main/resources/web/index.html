@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,12 +14,13 @@
 </head>
 <body class="campus-page">
   <header class="site-header">
-    <a class="brand" href="/" aria-label="Campus Club home">
-      <span class="university-lockup" role="img" aria-label="西南交通大学 · Southwest Jiaotong University"></span>
-      <span class="brand-copy"><strong>Campus Club</strong><small>社团活动管理系统</small></span>
+    <a class="brand" href="/" aria-label="Southwest Jiaotong University, Campus Club home">
+      <span class="university-lockup" role="img" aria-label="Southwest Jiaotong University"></span>
+      <span class="brand-copy"><strong>Campus Club</strong><small>Activity management</small></span>
     </a>
     <nav id="primary-navigation" class="primary-navigation" aria-label="Main navigation" hidden>
       <button id="nav-published" type="button" aria-pressed="true">Discover</button>
+      <button id="nav-announcements" type="button" aria-pressed="false">Announcements</button>
       <button id="nav-mine" type="button" aria-pressed="false">My activities</button>
     </nav>
     <div id="account-navigation" class="account-navigation" hidden>
@@ -55,12 +56,14 @@
       <section id="published-view">
         <div class="view-heading"><h1 tabindex="-1">Discover activities</h1></div>
         <form id="discovery-filters" class="filter-bar" role="search">
-          <label>Search activities<input id="search-activities" type="search" placeholder="Activity, club or venue"></label>
-          <label>Activity date<input id="filter-date" type="date"></label>
-          <button class="secondary compact" type="reset">Clear filters</button>
+          <label>Search activities<input id="search-activities" type="search"></label>
         </form>
         <div class="listing-heading"><h2>Coming up</h2><span id="activity-count" class="muted"></span></div>
         <div id="activity-list" class="published-list"></div>
+      </section>
+      <section id="announcements-view" hidden>
+        <div class="view-heading"><h1 tabindex="-1">Club announcements</h1></div>
+        <div id="announcement-list" class="club-list" aria-live="polite"></div>
       </section>
       <section id="clubs-view" hidden>
         <div id="my-clubs-overview">
@@ -76,7 +79,13 @@
         <section id="management" tabindex="-1" hidden>
           <button id="back-to-clubs" class="secondary compact" type="button">← My clubs</button>
           <div class="club-workspace-heading"><p class="eyebrow">CLUB MANAGEMENT</p><h2 id="management-name"></h2><p id="management-description" class="muted"></p><div id="management-role"></div></div>
-          <section id="organise-view" hidden><div class="section-heading"><h3>Manage activities</h3><button id="new-activity" class="primary" type="button">+ New activity</button></div><div id="organise-list" class="club-list"></div></section>
+          <section id="organise-view" hidden>
+            <div class="section-heading"><h3>Manage activities</h3><div class="actions">
+              <button id="new-announcement" class="secondary" type="button">Publish announcement</button>
+              <button id="new-activity" class="primary" type="button">+ New activity</button>
+            </div></div>
+            <div id="organise-list" class="club-list"></div>
+          </section>
           <section id="reviews-view" hidden><div class="section-heading"><h3>Review activities</h3><span id="review-count" class="muted"></span></div><div id="review-list" class="club-list"></div></section>
         </section>
       </section>
@@ -92,6 +101,29 @@
         <div class="profile-grid"><section class="panel"><h3>Account details</h3><dl id="profile-details" class="profile-details"></dl></section><section class="panel"><h3>Club roles</h3><div id="profile-roles"></div></section></div>
       </section>
     </section>
+    <dialog id="announcement-dialog" aria-labelledby="announcement-heading">
+      <div class="section-heading"><h2 id="announcement-heading">Publish announcement</h2><button id="close-announcement" class="secondary compact" type="button">Close</button></div>
+      <p id="announcement-club" class="muted"></p>
+      <p id="announcement-error" class="notice" role="alert" hidden></p>
+      <form id="announcement-form">
+        <label for="announcement-title">Title</label><input id="announcement-title" name="title" maxlength="120" required>
+        <label for="announcement-body">Message</label><textarea id="announcement-body" name="body" rows="5" maxlength="5000" required></textarea>
+        <button id="submit-announcement" class="primary" type="submit">Publish</button>
+      </form>
+    </dialog>
+    <dialog id="reminder-dialog" aria-labelledby="reminder-heading">
+      <div class="section-heading"><h2 id="reminder-heading">Activity reminder</h2><button id="close-reminder" class="secondary compact" type="button">Close</button></div>
+      <p id="reminder-activity" class="muted"></p>
+      <p id="reminder-error" class="notice" role="alert" hidden></p>
+      <form id="reminder-form">
+        <label for="reminder-time">Remind me at</label><input id="reminder-time" type="datetime-local" required aria-describedby="reminder-note">
+        <p id="reminder-note" class="small muted">Choose a local time before the activity starts. Your reminder will appear under Updates.</p>
+        <div class="actions dialog-actions">
+          <button id="save-reminder" class="primary" type="submit">Save reminder</button>
+          <button id="remove-reminder" class="secondary" type="button" hidden>Remove reminder</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="activity-dialog" class="wide-dialog" aria-labelledby="activity-form-title">
       <div class="section-heading"><h2 id="activity-form-title">New activity</h2><button id="close-activity" class="secondary compact" type="button">Close</button></div>
       <p class="muted small">Save a private draft, or save and submit it to your club reviewers.</p><p id="activity-error" class="notice" role="alert" hidden></p>
@@ -131,7 +163,14 @@
       <div class="section-heading"><h2 id="activity-detail-title">Activity details</h2><button id="close-detail" class="secondary compact" type="button">Close</button></div>
       <div id="activity-detail-content"></div><p id="review-error" class="notice" role="alert" hidden></p>
       <form id="review-form" hidden>
-        <label for="review-outcome">Decision</label><select id="review-outcome" name="decision" required><option value="">Select a decision</option><option value="APPROVE">Approve and publish</option><option value="REQUEST_CHANGES">Request changes</option><option value="REJECT">Reject</option></select>
+        <fieldset class="review-decisions">
+          <legend>Decision</legend>
+          <div>
+            <label><input type="radio" name="decision" value="APPROVE" required> Approve and publish</label>
+            <label><input type="radio" name="decision" value="REQUEST_CHANGES"> Request changes</label>
+            <label><input type="radio" name="decision" value="REJECT"> Reject</label>
+          </div>
+        </fieldset>
         <label for="review-comment">Comment <span id="comment-hint" class="muted">(optional for approval)</span></label><textarea id="review-comment" name="comment" maxlength="2000" rows="3"></textarea>
         <button class="primary" type="submit">Confirm decision</button>
       </form>

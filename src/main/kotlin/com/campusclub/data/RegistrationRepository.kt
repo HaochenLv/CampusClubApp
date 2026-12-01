@@ -21,7 +21,7 @@ class RegistrationRepository(private val database: Database, private val clock: 
             """SELECT $ACTIVITY_COLUMNS,
                 (SELECT COUNT(*) FROM registrations r WHERE r.activity_id=a.id AND r.status='REGISTERED') AS registered_count,
                 (SELECT r.id FROM registrations r WHERE r.activity_id=a.id AND r.student_id=? AND r.status='REGISTERED') AS own_registration_id
-                $ACTIVITY_JOINS WHERE v.review_status='APPROVED' AND c.status='ACTIVE' AND a.cancelled_at IS NULL
+                $ACTIVITY_JOINS WHERE v.review_status='APPROVED' AND c.status='ACTIVE' AND a.cancelled_at IS NULL AND a.removed_at IS NULL
                 ORDER BY v.starts_at, a.id""",
         ).use { statement ->
             statement.setLong(1, userId)
@@ -49,11 +49,12 @@ class RegistrationRepository(private val database: Database, private val clock: 
         if (connection.accountType(userId) != "STUDENT") return@read emptyList()
         val now = clock.instant()
         connection.prepareStatement(
-            """SELECT r.id AS registration_id, r.registered_at,r.status,r.round_no, $ACTIVITY_COLUMNS
+            """SELECT r.id AS registration_id, r.registered_at,r.status,r.round_no,m.remind_at, $ACTIVITY_COLUMNS
                 FROM registrations r JOIN activities a ON a.id=r.activity_id
                 JOIN registration_rounds rr ON rr.activity_id=r.activity_id AND rr.round_no=r.round_no
                 JOIN activity_versions v ON v.id=COALESCE(rr.final_version_id,a.published_version_id) AND v.activity_id=a.id
                 JOIN clubs c ON c.id=a.club_id
+                LEFT JOIN activity_reminders m ON m.registration_id=r.id
                 WHERE r.student_id=? AND r.status IN ('REGISTERED','CANCELLED','SUPERSEDED')
                 ORDER BY v.starts_at, r.id""",
         ).use { statement ->
@@ -151,12 +152,13 @@ class RegistrationRepository(private val database: Database, private val clock: 
     }
 
     private fun Connection.publishedActivity(activityId: Long): PublishedActivity = prepareStatement(
-        "SELECT $ACTIVITY_COLUMNS $ACTIVITY_JOINS WHERE a.id=? AND v.review_status='APPROVED' AND c.status='ACTIVE'",
+        "SELECT $ACTIVITY_COLUMNS, a.removed_at $ACTIVITY_JOINS WHERE a.id=? AND v.review_status='APPROVED' AND c.status='ACTIVE'",
     ).use { statement ->
         statement.setLong(1, activityId)
         statement.executeQuery().use { rows ->
             if (!rows.next()) throw ApiException(HttpStatusCode.NotFound, "Published activity not found.")
             if (rows.getString("cancel_reason") != null) throw ApiException(HttpStatusCode.Conflict, "This activity was cancelled: ${rows.getString("cancel_reason")}")
+            if (rows.getString("removed_at") != null) throw ApiException(HttpStatusCode.NotFound, "Published activity not found.")
             rows.activity()
         }
     }
@@ -170,9 +172,10 @@ class RegistrationRepository(private val database: Database, private val clock: 
     private fun ResultSet.registration(now: Instant): UserRegistration {
         val activity = activity()
         val status = getString("status")
+        val remindAt = getLong("remind_at").let { if (wasNull()) null else Instant.ofEpochSecond(it).toString() }
         return UserRegistration(getLong("registration_id"), activity, getString("registered_at"),
             status == "REGISTERED" && now.isBefore(Instant.parse(activity.details.registrationClosesAt)),
-            status, if (status == "CANCELLED") getString("cancel_reason") else null, getInt("round_no"))
+            status, if (status == "CANCELLED") getString("cancel_reason") else null, getInt("round_no"), remindAt)
     }
 
     private companion object {

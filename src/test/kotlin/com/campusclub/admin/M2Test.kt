@@ -1,5 +1,8 @@
 package com.campusclub.admin
 
+import com.campusclub.activities.ActivityDetails
+import com.campusclub.activities.CreateActivityRequest
+import com.campusclub.activities.RemoveActivityRequest
 import com.campusclub.adminModule
 import com.campusclub.module
 import com.campusclub.auth.*
@@ -49,6 +52,35 @@ class M2Test {
         setBody(body)
     }
     private suspend fun HttpClient.read(path: String, cookie: String) = get(path) { header(HttpHeaders.Cookie, cookie) }
+
+    @Test fun `administrator can delete an activity across clubs through the management list and records the reason`() = testApplication {
+        val club = fixture().create(1, CreateClubRequest("Music", 1, 3))
+        val activities = ActivityRepository(Database(dbPath))
+        val activity = activities.create(1, CreateActivityRequest(club.id,
+            ActivityDetails("Music auditions", "", "", 1, "", "", "", "", ""), allowIncomplete = true))
+        admin()
+        val path = "/admin/api/activities"
+        val target = "$path/${activity.id}"
+        assertEquals(HttpStatusCode.Unauthorized, client.delete(target).status)
+        val cookie = client.adminLogin().cookie()
+        val row = Json.decodeFromString<List<AdminActivity>>(client.read(path, cookie).bodyAsText()).single()
+        assertEquals(activity.id, row.id)
+        assertEquals(club.id, row.clubId)
+        val request = RemoveActivityRequest(row.versionId, row.revision, "Duplicate activity")
+        assertEquals(HttpStatusCode.Forbidden, client.delete(target) {
+            header(HttpHeaders.Cookie, cookie)
+            header(HttpHeaders.Origin, "http://127.0.0.1:8080")
+        }.status)
+        assertEquals(HttpStatusCode.Conflict, client.write(target, cookie,
+            Json.encodeToString(request.copy(revision = row.revision + 1)), HttpMethod.Delete).status)
+        assertEquals(HttpStatusCode.NoContent, client.write(target, cookie, Json.encodeToString(request), HttpMethod.Delete).status)
+        assertEquals(HttpStatusCode.NotFound, client.write(target, cookie, Json.encodeToString(request), HttpMethod.Delete).status)
+        assertTrue(Json.decodeFromString<List<AdminActivity>>(client.read(path, cookie).bodyAsText()).isEmpty())
+        assertTrue(activities.managed(1).isEmpty())
+        val audit = AdminRepository(Database(dbPath)).auditLogs().single { it.action == "ACTIVITY_REMOVED" }
+        assertEquals("activity:${activity.id}", audit.target)
+        assertEquals("reason=Duplicate activity", audit.details)
+    }
 
     @Test fun `admin initialization is private idempotent and preserves M1 accounts`() {
         val accounts = AccountRepository(dbPath)
@@ -229,6 +261,95 @@ class M2Test {
         assertEquals(HttpStatusCode.OK, client.read("/api/v1/clubs/${art.id}/management", student).status)
         Database(dbPath).transaction { it.createStatement().use { s -> s.executeUpdate("UPDATE app_users SET status = 'SUSPENDED' WHERE id = 1") } }
         assertEquals(HttpStatusCode.Unauthorized, client.read("/api/v1/clubs", student).status)
+    }
+
+    @Test fun `only current organisers publish club announcements that signed-in students can read`() = testApplication {
+        val clubs = fixture()
+        val music = clubs.create(1, CreateClubRequest("Music", 1, 3))
+        val art = clubs.create(1, CreateClubRequest("Art", 2, 3))
+        val sessions = SessionStore()
+        val organiser = "campus_session=${sessions.create(1)}"
+        val student = "campus_session=${sessions.create(2)}"
+        val reviewer = "campus_session=${sessions.create(3)}"
+        application { module(dbPath, sessions) }
+        val feed = "/api/v1/announcements"
+        val publish = "/api/v1/clubs/${music.id}/announcements"
+        val input = """{"title":"  Music auditions  ","body":" Open to all students. "}"""
+        assertEquals(HttpStatusCode.Unauthorized, client.get(feed).status)
+        assertEquals(HttpStatusCode.Forbidden, client.write(publish, student, input).status)
+        assertEquals(HttpStatusCode.Forbidden, client.write(publish, reviewer, input).status)
+        assertEquals(HttpStatusCode.Forbidden, client.write("/api/v1/clubs/${art.id}/announcements", organiser, input).status)
+        assertEquals(HttpStatusCode.BadRequest, client.write(publish, organiser, """{"title":" ","body":"Open to all"}""").status)
+        val result = client.write(publish, organiser, input)
+        assertEquals(HttpStatusCode.Created, result.status)
+        val published = Json.decodeFromString<ClubAnnouncement>(result.bodyAsText())
+        assertEquals("Music", published.clubName)
+        assertEquals("Music auditions", published.title)
+        assertEquals("Open to all students.", published.body)
+        assertEquals(listOf(published), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, student).bodyAsText()))
+        assertEquals(listOf(published), ClubRepository(Database(dbPath)).announcements())
+        clubs.revoke(1, music.id, 1, ClubRole.ORGANISER, "Club handover")
+        assertEquals(HttpStatusCode.Forbidden, client.write(publish, organiser, input).status)
+        clubs.changeStatus(1, music.id, ClubStatus.INACTIVE)
+        assertEquals(emptyList(), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, student).bodyAsText()))
+    }
+
+    @Test fun `announcement deletion follows current organiser rights and club ownership`() = testApplication {
+        val clubs = fixture()
+        val music = clubs.create(1, CreateClubRequest("Music", 1, 3))
+        val art = clubs.create(1, CreateClubRequest("Art", 2, 3))
+        val published = clubs.publishAnnouncement(1, music.id, PublishAnnouncementRequest("Music auditions", "Open to all."))
+        val sessions = SessionStore()
+        val publisher = "campus_session=${sessions.create(1)}"
+        val student = "campus_session=${sessions.create(2)}"
+        val reviewer = "campus_session=${sessions.create(3)}"
+        application { module(dbPath, sessions) }
+        val target = "/api/v1/clubs/${music.id}/announcements/${published.id}"
+        suspend fun remove(cookie: String, endpoint: String = target) = client.delete(endpoint) {
+            header(HttpHeaders.Cookie, cookie)
+        }
+        assertEquals(HttpStatusCode.Unauthorized, client.delete(target).status)
+        assertEquals(HttpStatusCode.Forbidden, remove(student).status)
+        assertEquals(HttpStatusCode.Forbidden, remove(reviewer).status)
+        assertEquals(HttpStatusCode.NotFound, remove(student, "/api/v1/clubs/${art.id}/announcements/${published.id}").status)
+        val feed = "/api/v1/announcements"
+        assertEquals(listOf(published), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, student).bodyAsText()))
+        clubs.grant(1, music.id, AssignRoleRequest(2, ClubRole.ORGANISER, "Share announcement duties"))
+        assertEquals(HttpStatusCode.NoContent, remove(student).status)
+        assertEquals(HttpStatusCode.NoContent, remove(publisher).status)
+        assertEquals(emptyList(), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, reviewer).bodyAsText()))
+        assertEquals(emptyList(), ClubRepository(Database(dbPath)).announcements())
+    }
+
+    @Test fun `the administrator can delete announcements from inactive clubs and records the deletion once`() = testApplication {
+        val clubs = fixture()
+        val music = clubs.create(1, CreateClubRequest("Music", 1, 3))
+        val published = clubs.publishAnnouncement(1, music.id, PublishAnnouncementRequest("Music auditions", "Open to all."))
+        clubs.changeStatus(1, music.id, ClubStatus.INACTIVE)
+        assertTrue(clubs.announcements().isEmpty())
+        // Simulate the previous database schema with a published announcement.
+        Database(dbPath).transaction { connection ->
+            connection.createStatement().use { it.executeUpdate("ALTER TABLE club_announcements DROP COLUMN deleted_at") }
+        }
+        admin()
+        val feed = "/admin/api/announcements"
+        val target = "$feed/${published.id}"
+        assertEquals(HttpStatusCode.Unauthorized, client.get(feed).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.delete(target).status)
+        val cookie = client.adminLogin().cookie()
+        assertEquals(listOf(published), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, cookie).bodyAsText()))
+        assertEquals(HttpStatusCode.Forbidden, client.delete(target) {
+            header(HttpHeaders.Cookie, cookie)
+            header(HttpHeaders.Origin, "http://127.0.0.1:8080")
+        }.status)
+        repeat(2) {
+            assertEquals(HttpStatusCode.NoContent, client.delete(target) { header(HttpHeaders.Cookie, cookie) }.status)
+        }
+        assertEquals(emptyList(), Json.decodeFromString<List<ClubAnnouncement>>(client.read(feed, cookie).bodyAsText()))
+        val audit = AdminRepository(Database(dbPath)).auditLogs().single { it.action == "ANNOUNCEMENT_DELETED" }
+        assertEquals(1L, audit.adminId)
+        assertEquals("announcement:${published.id}", audit.target)
+        assertEquals("club=${music.id}", audit.details)
     }
 
     @Test fun `admin restart preserves clubs and credentials but discards sessions`() {

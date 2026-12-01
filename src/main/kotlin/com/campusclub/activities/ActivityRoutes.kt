@@ -53,6 +53,13 @@ fun Route.activityRoutes(accounts: AccountRepository, activities: ActivityReposi
             val request = call.receiveJson<UpdateDraftRequest>()
             call.respond(withContext(Dispatchers.IO) { activities.updateDraft(user.id, id, request) })
         }
+        delete("/activities/{activityId}/draft") {
+            val user = call.requireUser(accounts, sessions)
+            val id = call.positiveId("activityId")
+            val request = call.receiveJson<DeleteDraftRequest>()
+            withContext(Dispatchers.IO) { activities.deleteDraft(user.id, id, request) }
+            call.respond(HttpStatusCode.NoContent)
+        }
         post("/activities/{activityId}/submit") {
             val user = call.requireUser(accounts, sessions)
             val id = call.positiveId("activityId")
@@ -74,6 +81,13 @@ fun Route.activityRoutes(accounts: AccountRepository, activities: ActivityReposi
             val id = call.positiveId("activityId")
             val request = call.receiveJson<CancelRequest>()
             withContext(Dispatchers.IO) { activities.cancel(user.id, id, request) }
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/activities/{activityId}") {
+            val user = call.requireUser(accounts, sessions)
+            val id = call.positiveId("activityId")
+            val request = call.receiveJson<RemoveActivityRequest>()
+            withContext(Dispatchers.IO) { activities.remove(user.id, id, request) }
             call.respond(HttpStatusCode.NoContent)
         }
         get("/activities/{activityId}/participants") {

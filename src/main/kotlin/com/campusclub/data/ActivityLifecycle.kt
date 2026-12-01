@@ -27,6 +27,15 @@ internal fun Connection.publishVersion(activityId: Long, version: ActivityVersio
         }
     }
     if (previous != null && !needsNewRound && previous.details != details) {
+        if (previous.details.startsAt != details.startsAt) {
+            prepareStatement("""DELETE FROM activity_reminders WHERE remind_at>=?
+                AND registration_id IN (SELECT id FROM registrations WHERE activity_id=? AND status='REGISTERED')""").use { s ->
+                val starts = Instant.parse(details.startsAt)
+                s.setLong(1, starts.epochSecond + if (starts.nano == 0) 0 else 1)
+                s.setLong(2, activityId)
+                s.executeUpdate()
+            }
+        }
         notifyUsers(students, activityId, "ACTIVITY_CHANGED",
             "${details.title} has updated details. Venue: ${details.location}. Starts: ${details.startsAt}. Ends: ${details.endsAt}. Your place is kept.",
             now, mail)
@@ -57,9 +66,9 @@ internal fun Connection.cancelPublished(id: Long, title: String, reason: String,
     notifyUsers(students, id, "CANCELLED", "$title was cancelled. Reason: $reason", now, mail)
 }
 
-private fun Connection.invalidateSubmissions(activityId: Long, reason: String) {
+internal fun Connection.invalidateSubmissions(activityId: Long, reason: String) {
     prepareStatement("""UPDATE activity_versions SET invalid_reason=? WHERE activity_id=?
-        AND review_status IN ('PENDING_REVIEW','DRAFT') AND invalid_reason IS NULL""").use { s ->
+        AND review_status IN ('PENDING_REVIEW','DRAFT') AND invalid_reason IS NULL AND discarded_at IS NULL""").use { s ->
         s.setString(1, reason); s.setLong(2, activityId); s.executeUpdate()
     }
 }
@@ -67,7 +76,8 @@ private fun Connection.invalidateSubmissions(activityId: Long, reason: String) {
 internal fun Connection.deactivateClubActivities(clubId: Long, adminId: Long, now: Instant, mail: Map<String,String>) {
     val reason = "The administrator deactivated this club."
     val future = prepareStatement("""SELECT a.id,v.title,v.starts_at FROM activities a
-        JOIN activity_versions v ON v.id=a.published_version_id WHERE a.club_id=? AND a.cancelled_at IS NULL""").use { s ->
+        JOIN activity_versions v ON v.id=a.published_version_id
+        WHERE a.club_id=? AND a.cancelled_at IS NULL AND a.removed_at IS NULL""").use { s ->
         s.setLong(1, clubId)
         s.executeQuery().use { rows -> buildList {
             while (rows.next()) if (Instant.parse(rows.getString("starts_at")).isAfter(now)) {

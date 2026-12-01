@@ -7,10 +7,13 @@ import com.campusclub.data.*
 import com.campusclub.http.ApiException
 import com.campusclub.module
 import com.campusclub.notifications.MailOutbox
+import com.campusclub.registrations.ReminderSetting
+import com.campusclub.registrations.UserRegistration
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -64,6 +67,77 @@ class CampusLifecycleTest {
     private fun cancel(reason: String) {
         val entry = activities.published(id)
         activities.cancel(1,id,CancelRequest(entry.details.title,entry.versionId,reason))
+    }
+
+    @Test fun `only the organiser can delete a current draft and discard a proposed edit without removing the published version`() {
+        val first = activities.create(1, CreateActivityRequest(club, details))
+        val draft = first.versions.single()
+        val request = DeleteDraftRequest(draft.id, draft.revision)
+        assertEquals(ActivityFailure.FORBIDDEN, assertFailsWith<ActivityException> {
+            activities.deleteDraft(3, first.id, request)
+        }.reason)
+        val updated = activities.updateDraft(1, first.id, UpdateDraftRequest(draft.id, draft.revision, details)).versions.single()
+        assertEquals(ActivityFailure.CONFLICT, assertFailsWith<ActivityException> {
+            activities.deleteDraft(1, first.id, request)
+        }.reason)
+        activities.deleteDraft(1, first.id, DeleteDraftRequest(updated.id, updated.revision))
+        assertEquals(listOf(id), activities.managed(1).map { it.id })
+
+        val published = activities.published(id)
+        val edit = activities.proposeEdit(1, id).versions.first()
+        activities.deleteDraft(1, id, DeleteDraftRequest(edit.id, edit.revision))
+        val reopened = ActivityRepository(Database(path), clock)
+        assertEquals(listOf(published.versionId), reopened.workspace(1, id).versions.map { it.id })
+        assertEquals(published, reopened.published(id))
+        val next = reopened.proposeEdit(1, id).versions.first()
+        assertTrue(next.id > edit.id)
+        assertTrue(next.versionNumber > edit.versionNumber)
+        val pending = reopened.submit(1, id, SubmitActivityRequest(next.id, next.revision)).versions.first()
+        assertEquals(ActivityFailure.CONFLICT, assertFailsWith<ActivityException> {
+            reopened.deleteDraft(1, id, DeleteDraftRequest(pending.id, pending.revision))
+        }.reason)
+        assertEquals(pending.id, reopened.pending(3).single().version.id)
+    }
+
+    @Test fun `an organiser can delete a published activity and keep cancelled bookings and reviewer history`() {
+        val booking = bookings.register(2, id).registration
+        val reminders = ReminderRepository(db, clock)
+        val due = clock.now.plusSeconds(3600)
+        reminders.set(2, booking.id, due.toString())
+        val published = activities.published(id)
+        val pending = edit(details.copy(location = "Hall B"))
+        val request = RemoveActivityRequest(pending.id, pending.revision, "Venue unavailable")
+        assertEquals(ActivityFailure.FORBIDDEN, assertFailsWith<ActivityException> { activities.remove(3, id, request) }.reason)
+        assertEquals(ActivityFailure.CONFLICT, assertFailsWith<ActivityException> {
+            activities.remove(1, id, request.copy(revision = pending.revision - 1))
+        }.reason)
+        activities.remove(1, id, request)
+        assertTrue(activities.published().isEmpty())
+        assertTrue(activities.managed(1).isEmpty())
+        assertTrue(activities.pending(3).isEmpty())
+        assertEquals(published.versionId, activities.reviewHistory(3).single().version.id)
+        assertEquals(ActivityFailure.CANCELLED, assertFailsWith<ActivityException> { activities.published(id) }.reason)
+        assertTrue(bookings.availability(2).isEmpty())
+        assertFailsWith<ApiException> { bookings.register(1, id) }
+        val saved = bookings.mine(2).single()
+        assertEquals(booking.id, saved.id)
+        assertEquals("CANCELLED", saved.status)
+        assertEquals("Venue unavailable", saved.cancelReason)
+        assertNull(saved.remindAt)
+        clock.now = due
+        reminders.deliverDue()
+        assertEquals(listOf("CANCELLED"), notices.list(2, false).map { it.kind })
+    }
+
+    @Test fun `deleting a completed activity preserves its booking without sending a cancellation`() {
+        val booking = bookings.register(2, id).registration
+        val published = activities.workspace(1, id).versions.first()
+        clock.now = Instant.parse(details.endsAt).plusSeconds(1)
+        activities.remove(1, id, RemoveActivityRequest(published.id, published.revision, "Clean up completed activities"))
+        assertTrue(activities.published().isEmpty())
+        assertEquals(booking.id, bookings.mine(2).single().id)
+        assertEquals("REGISTERED", bookings.mine(2).single().status)
+        assertTrue(notices.list(2, false).isEmpty())
     }
 
     @Test fun `published bookings retain the old venue through return and rejection until a new edit wins approval`() {
@@ -265,6 +339,91 @@ class CampusLifecycleTest {
         assertTrue(activities.reviewHistory(3).isEmpty())
     }
 
+    @Test fun `a student can set change and remove only their own upcoming reminder`() = testApplication {
+        val booking = bookings.register(2, id).registration
+        val sessions = SessionStore()
+        val owner = "campus_session=${sessions.create(2)}"
+        val otherStudent = "campus_session=${sessions.create(1)}"
+        application { module(path, sessions, clock) }
+        suspend fun update(cookie: String?, time: String?, origin: String? = null) =
+            client.put("/api/v1/registrations/${booking.id}/reminder") {
+                if (cookie != null) header(HttpHeaders.Cookie, cookie)
+                if (origin != null) header(HttpHeaders.Origin, origin)
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(ReminderSetting(time)))
+            }
+        val first = clock.now.plusSeconds(3600).toString()
+        assertEquals(HttpStatusCode.Unauthorized, update(null, first).status)
+        assertEquals(HttpStatusCode.NotFound, update(otherStudent, first).status)
+        assertEquals(HttpStatusCode.Forbidden, update(owner, first, "http://127.0.0.1:8081").status)
+        assertEquals(HttpStatusCode.BadRequest, update(owner, "invalid").status)
+        assertEquals(HttpStatusCode.BadRequest, update(owner, clock.now.toString()).status)
+        assertEquals(HttpStatusCode.BadRequest, update(owner, details.startsAt).status)
+        assertEquals(HttpStatusCode.OK, update(owner, first).status)
+        val second = clock.now.plusSeconds(7200).toString()
+        val changed = update(owner, second)
+        assertEquals(HttpStatusCode.OK, changed.status)
+        assertEquals(ReminderSetting(second), Json.decodeFromString(changed.bodyAsText()))
+        val mine = client.get("/api/v1/registrations/me") { header(HttpHeaders.Cookie, owner) }
+        assertEquals(second, Json.decodeFromString<List<UserRegistration>>(mine.bodyAsText()).single().remindAt)
+        assertEquals(HttpStatusCode.OK, update(owner, null).status)
+        assertNull(bookings.mine(2).single().remindAt)
+    }
+
+    @Test fun `a stored reminder survives restart and delivers just once using latest approved details`() {
+        val booking = bookings.register(2, id).registration
+        bookings.register(1, id)
+        val scheduled = clock.now.plusSeconds(3600)
+        ReminderRepository(db, clock).set(2, booking.id, scheduled.toString())
+        val revised = details.copy(location="Hall B", startsAt="2032-10-04T13:00:00Z")
+        activities.decide(3, edit(revised).id, ReviewRequest(ReviewOutcome.APPROVE))
+        val restarted = ReminderRepository(Database(path), clock)
+        restarted.deliverDue()
+        assertEquals(scheduled.toString(), bookings.mine(2).single().remindAt)
+        assertFalse(notices.list(2, false).any { it.kind == "ACTIVITY_REMINDER" })
+        clock.now = scheduled
+        repeat(2) { restarted.deliverDue() }
+        val reminder = notices.list(2, false).single { it.kind == "ACTIVITY_REMINDER" }
+        assertContains(reminder.message, "Hall B")
+        assertEquals(revised.startsAt, reminder.activityStartsAt)
+        assertFalse(notices.list(1, false).any { it.kind == "ACTIVITY_REMINDER" })
+        assertNull(bookings.mine(2).single().remindAt)
+    }
+
+    @Test fun `withdrawal and cancellation clear reminders belonging to ended bookings`() {
+        val repository = ReminderRepository(db, clock)
+        val due = clock.now.plusSeconds(3600)
+        val withdrawn = bookings.register(1, id).registration
+        val cancelled = bookings.register(2, id).registration
+        repository.set(1, withdrawn.id, due.toString())
+        repository.set(2, cancelled.id, due.toString())
+        bookings.withdraw(1, withdrawn.id)
+        cancel("Venue unavailable")
+        db.read { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT 1 FROM activity_reminders").use { assertFalse(it.next()) }
+            }
+        }
+        clock.now = due
+        repository.deliverDue()
+        assertFalse(notices.list(1, false).any { it.kind == "ACTIVITY_REMINDER" })
+        assertEquals(listOf("CANCELLED"), notices.list(2, false).map { it.kind })
+    }
+
+    @Test fun `moving the start earlier clears an invalid reminder and a late server skips expired events`() {
+        val booking = bookings.register(2, id).registration
+        val repository = ReminderRepository(db, clock)
+        repository.set(2, booking.id, "2032-10-04T11:00:00Z")
+        val earlierStart = "2032-10-03T13:00:00Z"
+        activities.decide(3, edit(details.copy(startsAt=earlierStart)).id, ReviewRequest(ReviewOutcome.APPROVE))
+        assertNull(bookings.mine(2).single().remindAt)
+        repository.set(2, booking.id, "2032-10-03T12:30:00Z")
+        clock.now = Instant.parse(earlierStart)
+        repository.deliverDue()
+        assertNull(bookings.mine(2).single().remindAt)
+        assertFalse(notices.list(2, false).any { it.kind == "ACTIVITY_REMINDER" })
+    }
+
     @Test fun `an M4 database with both withdrawn and active bookings upgrades twice without changing their IDs`() {
         val old = bookings.register(2,id).registration
         bookings.withdraw(2,old.id)
@@ -272,6 +431,7 @@ class CampusLifecycleTest {
         db.transaction { c -> c.createStatement().use { s ->
             s.executeUpdate("""CREATE TABLE legacy_bookings AS
                 SELECT id,activity_id,student_id,status,registered_at,withdrawn_at FROM registrations""")
+            s.executeUpdate("DROP TABLE activity_reminders")
             s.executeUpdate("DROP TABLE registrations")
             s.executeUpdate("DROP TABLE registration_rounds")
             s.executeUpdate("ALTER TABLE legacy_bookings RENAME TO registrations")

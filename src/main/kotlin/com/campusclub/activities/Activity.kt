@@ -77,6 +77,10 @@ data class ReviewedSubmission(val activityId: Long, val clubName: String, val ve
 @Serializable
 data class CancelRequest(val title: String, val versionId: Long, val reason: String)
 @Serializable
+data class DeleteDraftRequest(val versionId: Long, val revision: Int)
+@Serializable
+data class RemoveActivityRequest(val versionId: Long, val revision: Int, val reason: String)
+@Serializable
 data class Participant(val name: String, val campusNumber: String)
 @Serializable
 data class Roster(val capacity: Int, val participants: List<Participant>)

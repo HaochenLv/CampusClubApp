@@ -26,7 +26,11 @@ data class UserRegistration(
     val status: String = "REGISTERED",
     val cancelReason: String? = null,
     val round: Int = 1,
+    val remindAt: String? = null,
 )
+
+@Serializable
+data class ReminderSetting(val remindAt: String?)
 
 // A retry returns the existing registration instead of occupying another place.
 data class RegistrationResult(val registration: UserRegistration, val created: Boolean)

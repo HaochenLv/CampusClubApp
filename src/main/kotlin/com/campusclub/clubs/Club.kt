@@ -12,6 +12,14 @@ enum class ClubStatus { ACTIVE, INACTIVE }
 data class Club(val id: Long, val name: String, val description: String, val status: ClubStatus)
 
 @Serializable
+data class PublishAnnouncementRequest(val title: String, val body: String)
+
+@Serializable
+data class ClubAnnouncement(
+    val id: Long, val clubId: Long, val clubName: String, val title: String, val body: String, val publishedAt: String,
+)
+
+@Serializable
 data class CreateClubRequest(
     val name: String,
     val organiserId: Long,

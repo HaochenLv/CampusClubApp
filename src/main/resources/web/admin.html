@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Administration · Campus Club</title>
@@ -8,26 +8,36 @@
   <script type="module" src="/assets/admin.js"></script>
 </head>
 <body class="admin-page">
-  <header class="site-header"><a class="brand" href="/admin/" aria-label="Administration home"><span class="university-lockup" role="img" aria-label="西南交通大学 · Southwest Jiaotong University"></span><span class="brand-copy"><strong>Campus Club</strong><small>社团活动管理系统</small></span></a><div class="header-actions"><span class="badge">Administration</span><button id="logout" class="secondary compact" hidden>Sign out</button></div></header>
+  <header class="site-header">
+    <a class="brand" href="/admin/" aria-label="Southwest Jiaotong University, Campus Club administration home">
+      <span class="university-lockup" role="img" aria-label="Southwest Jiaotong University"></span>
+      <span class="brand-copy"><strong>Campus Club</strong><small>Activity management</small></span>
+    </a>
+    <div class="header-actions"><span class="badge">Administration</span><button id="logout" class="secondary compact" hidden>Sign out</button></div>
+  </header>
   <main>
     <button id="retry" class="secondary" hidden>Try again</button>
     <section id="login-view" class="auth-layout" hidden>
       <div class="auth-form-wrap"><form id="login-form" class="auth-form"><p class="eyebrow">ADMINISTRATION</p><h2>Welcome back</h2><p class="auth-subtitle">Sign in to manage Campus Club.</p><label for="username">Username</label><input id="username" name="username" autocomplete="username" value="admin" maxlength="64" required><label for="password">Password</label><div class="password-field"><input id="password" name="password" aria-describedby="login-error" type="password" autocomplete="current-password" maxlength="128" required><button id="toggle-password" type="button" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button></div><p id="login-error" class="notice login-error" role="alert" hidden></p><button class="primary auth-submit" type="submit">Sign in <span aria-hidden="true">→</span></button></form></div>
     </section>
     <section id="dashboard" hidden>
-      <div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>Club management</h1><p class="muted">Create a club. Assign its organisers and reviewers.</p></div><div class="actions"><button id="refresh" class="secondary">Refresh</button><button id="new-club" class="primary">+ New club</button></div></div>
-      <div class="admin-layout"><section><div class="section-heading"><h2>All clubs</h2><span id="club-count" class="muted"></span></div><div id="club-list" class="club-list"></div></section><section id="club-detail" class="panel" tabindex="-1"><p class="muted">Select a club to manage access.</p></section></div>
-      <details id="directory" class="audit"><summary>Account directory</summary>
-        <form id="directory-filters" class="filter-bar" role="search">
-          <label>Name or campus number<input id="account-query" type="search"></label>
-          <label>Role<select id="role-filter"><option value="">All roles</option><option value="ORGANISER">Organiser</option><option value="REVIEWER">Reviewer</option></select></label>
-          <label>Club<select id="club-filter"><option value="">All clubs</option></select></label>
-          <label>Status<select id="status-filter"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option></select></label>
-          <button type="reset" class="secondary compact">Clear filters</button>
-        </form><div id="account-list" class="club-list"></div>
-      </details>
-      <details class="audit"><summary>Activity overview</summary><div id="admin-activities"></div></details>
-      <details class="audit"><summary>Recent administrator activity</summary><button id="load-audit" class="secondary compact">Load activity</button><div id="audit-list"></div></details>
+      <div id="club-overview">
+        <div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1 id="club-overview-title" tabindex="-1">Club management</h1><p class="muted">Create a club. Assign its organisers and reviewers.</p></div><div class="actions"><button id="refresh" class="secondary">Refresh</button><button id="new-club" class="primary">+ New club</button></div></div>
+        <section><div class="section-heading"><h2>All clubs</h2><span id="club-count" class="muted"></span></div><div id="club-list" class="club-list"></div></section>
+        <details id="directory" class="audit"><summary>Account directory</summary>
+          <form id="directory-filters" class="filter-bar" role="search">
+            <label>Name or campus number<input id="account-query" type="search"></label>
+            <label>Role<select id="role-filter"><option value="">All roles</option><option value="ORGANISER">Organiser</option><option value="REVIEWER">Reviewer</option></select></label>
+            <label>Club<select id="club-filter"><option value="">All clubs</option></select></label>
+            <label>Status<select id="status-filter"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option></select></label>
+            <button type="reset" class="secondary compact">Clear filters</button>
+          </form><div id="account-list" class="club-list"></div>
+        </details>
+        <details id="activity-overview" class="audit"><summary>Activity overview</summary><div id="admin-activities"></div></details>
+        <details id="admin-announcements" class="audit"><summary>Club announcements</summary><div id="admin-announcement-list" aria-live="polite"></div></details>
+        <details class="audit"><summary>Recent administrator activity</summary><button id="load-audit" class="secondary compact">Load activity</button><div id="audit-list"></div></details>
+      </div>
+      <section id="club-detail" aria-labelledby="club-detail-title" hidden></section>
     </section>
     <dialog id="create-dialog" aria-labelledby="create-title">
       <div class="section-heading"><h2 id="create-title">Create a club</h2><button id="close-dialog" class="secondary compact" aria-label="Close new club form">Close</button></div>

@@ -1,5 +1,6 @@
 package com.campusclub.admin
 
+import com.campusclub.activities.RemoveActivityRequest
 import com.campusclub.auth.ErrorResponse
 import com.campusclub.auth.PasswordHasher
 import com.campusclub.auth.SessionStore
@@ -21,7 +22,8 @@ private val AdminOriginCheck = createRouteScopedPlugin("AdminOriginCheck") {
     }
 }
 
-fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, clubs: ClubRepository, sessions: SessionStore, access: AccountAdministration) {
+fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, clubs: ClubRepository, sessions: SessionStore,
+                      access: AccountAdministration, activities: ActivityRepository) {
     val dummyHash = PasswordHasher.hash("UnknownAdminPlaceholder")
     route("/admin/api") {
         // Cookies ignore port boundaries, so every write checks this listener's own origin.
@@ -62,6 +64,13 @@ fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, club
         get("/activities") {
             call.requireAdmin(admins, sessions)
             call.respond(withContext(Dispatchers.IO) { access.activities() })
+        }
+        delete("/activities/{activityId}") {
+            val admin = call.requireAdmin(admins, sessions)
+            val id = call.positiveId("activityId")
+            val request = call.receiveJson<RemoveActivityRequest>()
+            withContext(Dispatchers.IO) { activities.removeAsAdmin(admin.id, id, request) }
+            call.respond(HttpStatusCode.NoContent)
         }
         patch("/users/{userId}/status") {
             val admin = call.requireAdmin(admins, sessions)
@@ -105,6 +114,16 @@ fun Route.adminRoutes(admins: AdminRepository, accounts: AccountRepository, club
             val id = call.positiveId("clubId")
             val request = call.receiveJson<ChangeClubStatusRequest>()
             call.respond(withContext(Dispatchers.IO) { clubs.changeStatus(admin.id, id, request.status) })
+        }
+        get("/announcements") {
+            call.requireAdmin(admins, sessions)
+            call.respond(withContext(Dispatchers.IO) { clubs.announcements(activeOnly = false) })
+        }
+        delete("/announcements/{announcementId}") {
+            val admin = call.requireAdmin(admins, sessions)
+            val announcementId = call.positiveId("announcementId")
+            withContext(Dispatchers.IO) { clubs.deleteAnnouncementAsAdmin(admin.id, announcementId) }
+            call.respond(HttpStatusCode.NoContent)
         }
         get("/audit-logs") {
             call.requireAdmin(admins, sessions)

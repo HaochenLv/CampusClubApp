@@ -11,7 +11,8 @@ data class AccountAccess(val id: Long, val campusNumber: String, val fullName: S
 @Serializable
 data class AccountStatusChange(val status: String, val expectedStatus: String, val campusNumber: String, val reason: String)
 @Serializable
-data class AdminActivity(val id: Long, val title: String, val club: String, val status: String)
+data class AdminActivity(val id: Long, val title: String, val club: String, val status: String, val versionId: Long, val revision: Int,
+                         val clubId: Long)
 
 internal fun checkedReason(value: String): String = value.trim().also {
     if (it.length !in 1..1000) throw ApiException(HttpStatusCode.BadRequest, "Give a reason (1–1000 characters).")
@@ -35,11 +36,17 @@ class AccountAdministration(private val database: Database) {
 
     fun activities(): List<AdminActivity> = database.read { db ->
         db.createStatement().use { s ->
-            s.executeQuery("""SELECT a.id,v.title,c.name,CASE WHEN a.cancelled_at IS NOT NULL THEN 'CANCELLED'
-                WHEN v.invalid_reason IS NOT NULL THEN 'INVALIDATED' ELSE v.review_status END
+            s.executeQuery("""SELECT a.id,COALESCE(published.title,v.title),c.name,
+                CASE WHEN a.cancelled_at IS NOT NULL THEN 'CANCELLED'
+                WHEN a.published_version_id IS NOT NULL AND a.published_version_id<>v.id THEN
+                    'APPROVED / ' || CASE WHEN v.invalid_reason IS NOT NULL THEN 'INVALIDATED' ELSE v.review_status END
+                WHEN v.invalid_reason IS NOT NULL THEN 'INVALIDATED' ELSE v.review_status END, v.id, v.revision, a.club_id
                 FROM activities a JOIN clubs c ON c.id=a.club_id JOIN activity_versions v ON v.id=(
-                SELECT id FROM activity_versions WHERE activity_id=a.id ORDER BY version_no DESC LIMIT 1) ORDER BY a.id DESC""").use { rows -> buildList {
-                while (rows.next()) add(AdminActivity(rows.getLong(1),rows.getString(2),rows.getString(3),rows.getString(4)))
+                SELECT id FROM activity_versions WHERE activity_id=a.id AND discarded_at IS NULL ORDER BY version_no DESC LIMIT 1)
+                LEFT JOIN activity_versions published ON published.id=a.published_version_id
+                WHERE a.removed_at IS NULL ORDER BY a.id DESC""").use { rows -> buildList {
+                while (rows.next()) add(AdminActivity(rows.getLong(1), rows.getString(2), rows.getString(3), rows.getString(4),
+                    rows.getLong(5), rows.getInt(6), rows.getLong("club_id")))
             } }
         }
     }

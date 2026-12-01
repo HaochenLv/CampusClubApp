@@ -1,6 +1,8 @@
 package com.campusclub.data
 
 import com.campusclub.clubs.*
+import com.campusclub.http.ApiException
+import io.ktor.http.HttpStatusCode
 import java.sql.Connection
 import java.sql.ResultSet
 
@@ -15,6 +17,85 @@ class ClubRepository(private val database: Database, private val clock: java.tim
     }
 
     fun findClub(id: Long): Club? = database.read { it.findClub(id) }
+
+    fun announcements(activeOnly: Boolean = true): List<ClubAnnouncement> = database.read { db ->
+        val clubFilter = if (activeOnly) "AND c.status='ACTIVE'" else ""
+        db.createStatement().use { statement ->
+            statement.executeQuery("""SELECT n.id,n.club_id,c.name,n.title,n.body,n.published_at
+                FROM club_announcements n JOIN clubs c ON c.id=n.club_id
+                WHERE n.deleted_at IS NULL $clubFilter ORDER BY n.id DESC""").use { rows -> buildList {
+                    while (rows.next()) add(ClubAnnouncement(rows.getLong("id"), rows.getLong("club_id"),
+                        rows.getString("name"), rows.getString("title"), rows.getString("body"), rows.getString("published_at")))
+                } }
+        }
+    }
+
+    fun publishAnnouncement(userId: Long, clubId: Long, request: PublishAnnouncementRequest): ClubAnnouncement {
+        val title = request.title.trim()
+        val body = request.body.trim()
+        if (title.length !in 1..120 || body.length !in 1..5000) {
+            throw ClubException(FailureReason.INVALID_INPUT, "Enter an announcement title (up to 120 characters) and a message (up to 5000).")
+        }
+        return database.transaction { db ->
+            val club = db.requireAnnouncementOrganiser(userId, clubId)
+            val publishedAt = clock.instant().toString()
+            val id = db.prepareStatement("""INSERT INTO club_announcements(club_id,published_by,title,body,published_at)
+                VALUES(?,?,?,?,?) RETURNING id""").use { statement ->
+                statement.setLong(1, clubId)
+                statement.setLong(2, userId)
+                statement.setString(3, title)
+                statement.setString(4, body)
+                statement.setString(5, publishedAt)
+                statement.executeQuery().use { rows ->
+                    check(rows.next())
+                    rows.getLong("id")
+                }
+            }
+            ClubAnnouncement(id, club.id, club.name, title, body, publishedAt)
+        }
+    }
+
+    fun deleteAnnouncement(userId: Long, clubId: Long, announcementId: Long) {
+        database.transaction { db ->
+            db.requireAnnouncementOrganiser(userId, clubId)
+            db.markAnnouncementDeleted(announcementId, clubId)
+        }
+    }
+
+    fun deleteAnnouncementAsAdmin(adminId: Long, announcementId: Long) {
+        database.transaction { db ->
+            val clubId = db.markAnnouncementDeleted(announcementId) ?: return@transaction
+            db.recordAudit(adminId, "ANNOUNCEMENT_DELETED", "announcement:$announcementId", "club=$clubId")
+        }
+    }
+
+    private fun Connection.requireAnnouncementOrganiser(userId: Long, clubId: Long): Club {
+        val club = requireClub(clubId)
+        val allowed = club.status == ClubStatus.ACTIVE && prepareStatement("""SELECT 1 FROM club_roles r
+            JOIN app_users u ON u.id=r.user_id
+            WHERE r.club_id=? AND r.user_id=? AND r.role='ORGANISER' AND u.status='ACTIVE'""").use { statement ->
+            statement.setLong(1, clubId)
+            statement.setLong(2, userId)
+            statement.executeQuery().use { it.next() }
+        }
+        if (!allowed) throw ApiException(HttpStatusCode.Forbidden, "Only organisers of this active club can manage announcements.")
+        return club
+    }
+
+    private fun Connection.markAnnouncementDeleted(announcementId: Long, clubId: Long? = null): Long? {
+        val ownerClubId = prepareStatement("SELECT club_id FROM club_announcements WHERE id=?").use { statement ->
+            statement.setLong(1, announcementId)
+            statement.executeQuery().use { rows -> if (rows.next()) rows.getLong("club_id") else null }
+        }
+        if (ownerClubId == null || clubId != null && ownerClubId != clubId) {
+            throw ApiException(HttpStatusCode.NotFound, "Announcement not found.")
+        }
+        return prepareStatement("UPDATE club_announcements SET deleted_at=? WHERE id=? AND deleted_at IS NULL").use { statement ->
+            statement.setString(1, clock.instant().toString())
+            statement.setLong(2, announcementId)
+            if (statement.executeUpdate() == 1) ownerClubId else null
+        }
+    }
 
     fun create(adminId: Long, request: CreateClubRequest): Club = database.transaction { connection ->
         val name = request.name.trim()

@@ -4,7 +4,7 @@ A campus club activity management system developed incrementally.
 
 ## LAN edition · 0.6.0
 
-Students can find an activity, open its shareable link, register, and check their bookings on the same Wi-Fi. Organisers manage drafts, participants, changes and cancellations. Reviewers can compare submissions and revisit decisions. The Mac administrator manages clubs, roles and account access.
+Students can find an activity, register, and check their bookings on the same Wi-Fi. Organisers manage drafts, participants, changes and cancellations. Reviewers can compare submissions and revisit decisions. The Mac administrator manages activities, clubs, roles and account access.
 
 | Milestone | Implemented scope |
 | --- | --- |
@@ -15,7 +15,7 @@ Students can find an activity, open its shareable link, register, and check thei
 | M7 | Responsive LAN site, activity links, app manifest and offline landing in a secure context |
 | M8 | Requirement mapping, four-role walkthrough and regression evidence |
 
-The agreed registration entry is an ordinary activity link. Scheduled attendance reminders and cross-network deployment are deferred. See the [LAN acceptance record](docs/LAN_Acceptance.md).
+Students can register on the Discover card. Club announcements and personal in-app reminders are available on the LAN. See the [LAN acceptance record](docs/LAN_Acceptance.md).
 
 ## Requirements
 
@@ -184,7 +184,7 @@ environment setting for initialization and server startup.
    demonstration password above. Open the top-right account menu and select **My clubs** to see the club with an **Organiser** badge.
 4. Select **Open club** to enter its activity management workspace.
 5. In the administrator page, select **Manage** to assign or remove roles, or to
-   deactivate/reactivate the club. Refresh the student page to update its list.
+   deactivate/reactivate the club. Open student pages automatically update their lists.
    The server checks current permissions on every request, including stale buttons.
 6. Use **Sign out** to revoke the session. Restarting the server also requires a
    new login, while clubs, accounts, roles, and audit records remain in SQLite.
@@ -195,11 +195,12 @@ M4 walkthrough to register for it.
 
 ## Student and teacher navigation
 
-Student and teacher accounts share two main entries and an account menu:
+Student and teacher accounts share three main entries and an account menu:
 
-- **Discover** shows approved activities with an upcoming registration deadline. Search by keyword or activity date, check requirements and remaining places, or open an activity link.
-- **My activities** lists current bookings and keeps cancelled and superseded bookings in a separate history. Before the deadline, withdrawal releases the place. A voluntary withdrawal remains in the database.
-- **Account menu → My clubs** opens the organiser workspace or assigned review queue and review history. Accounts without a club role see an empty state.
+- **Discover** shows approved activities with an upcoming registration deadline. Type a full title or parts of it in order to find an activity. Each card shows the local start time and the number registered out of capacity. Expand **View full details** for the registration window and participation requirements. Select **Register** to book a place. Once booked, the card shows **Registered**.
+- **Announcements** lists posts from active clubs, newest first.
+- **My activities** lists current bookings and keeps cancelled and superseded bookings in a separate history. On an upcoming booking, use **Set reminder** to choose a local time. Before the registration deadline, withdrawal releases the place.
+- **Account menu → My clubs** opens the organiser workspace or assigned review queue and review history. An organiser can use **Publish announcement** for their club.
 - **My profile** shows identity and current club roles. Unread updates appear on the dashboard. Acknowledging one keeps it in that user's notice history.
 
 Both sign-in pages have a password visibility toggle and inline error messages.
@@ -232,6 +233,8 @@ when assigned those roles. All three demonstration accounts use the passwords li
 
 **Reject** and **Request changes** require a reason. Organisers can propose changes to a published activity before it starts. The old version stays available during review. Approval keeps existing places when the new capacity can fit all current bookings. If it cannot, a future opening is required and a new registration round begins. Stale saves, duplicate submissions and competing reviews return `409`. Dates are displayed in the browser's local timezone.
 
+Organisers can use **Delete draft** on a saved draft. Deleting a proposed edit keeps the published version available. Use **Delete activity** to remove a published activity from the lists. The Mac administrator can open **All clubs → Manage** to see a club's people and activities, or use **Activity overview** on the dashboard. Deleting an upcoming or ongoing public activity closes registration, notifies booked students and keeps their bookings in history. Review decisions remain available in review history.
+
 See [M3 workflow and API contract](docs/M3_Activity_Workflow.md) for payloads, state
 transitions, validation limits, and verification evidence.
 
@@ -246,6 +249,8 @@ All ordinary endpoints below require a student or teacher session.
 | `GET /api/v1/activities/{activityId}` | Published activity details. A cancelled public link returns `410` with the reason |
 | `POST /api/v1/activities/{activityId}/edits` | Create a draft based on the current published version |
 | `POST /api/v1/activities/{activityId}/cancel` | Confirm the published `versionId` and `title` and provide a `reason` |
+| `DELETE /api/v1/activities/{activityId}/draft` | Discard the current draft using its `versionId` and `revision` |
+| `DELETE /api/v1/activities/{activityId}` | Remove a published activity using the latest `versionId`, `revision` and a `reason` |
 | `GET /api/v1/activities/{activityId}/participants` | Organiser-only current list and capacity |
 | `GET /api/v1/reviews/pending`, `GET /api/v1/reviews/history` | Pending submissions and recorded decisions in the reviewer's assigned active clubs |
 | `GET /api/v1/notifications/me` | Own unread notifications. Add `?history=true` to include acknowledged items |
@@ -262,7 +267,8 @@ require an administrator session; ordinary user cookies never authorize them.
 | `POST /admin/api/auth/logout` | Revoke session; `204`, also when already logged out |
 | `GET /admin/api/users` | Demo users and status |
 | `GET /admin/api/accounts` | Account directory with roles, clubs and access status |
-| `GET /admin/api/activities` | All activities with their club and current workflow status |
+| `GET /admin/api/activities` | Activities available for management, with club and workflow status |
+| `DELETE /admin/api/activities/{activityId}` | Remove an activity using the latest `versionId`, `revision` and a `reason`. Records the action in the audit log and returns `204` |
 | `PATCH /admin/api/users/{userId}/status` | Confirm `campusNumber`, `expectedStatus`, new `status` and `reason`. Revokes existing sessions |
 | `GET /admin/api/clubs` | All clubs including inactive clubs; `200` |
 | `POST /admin/api/clubs` | JSON `name`, `description` (optional), `organiserId`, `reviewerId`; `201` |
@@ -309,14 +315,21 @@ and withdrawal. An organiser role does not prevent a Student from signing up.
 | --- | --- |
 | `GET /api/v1/registrations/availability` | Published activity counts, window states, and own available actions |
 | `GET /api/v1/registrations/me` | Own current, cancelled and superseded bookings in date order. Teachers receive an empty list |
+| `PUT /api/v1/registrations/{registrationId}/reminder` | Set or replace the signed-in student's reminder with `{"remindAt":"…"}`. Set `remindAt` to `null` to remove it |
 | `POST /api/v1/activities/{activityId}/registrations` | `201` for a new registration, `200` for an existing active registration |
 | `POST /api/v1/registrations/{registrationId}/withdraw` | `204`; only the owning student can withdraw |
 
 New signup and withdrawal reject foreign origins. Unauthenticated access returns
 `401`, teacher write attempts return `403`, and a closed/not-yet-open window or a
 full activity returns `409`. Registration history is retained rather than deleted.
-Availability and counts update when data is refreshed or an action completes.
+The ordinary dashboard checks activities, booking counts, pending reviews and notices every 10 seconds while visible and checks again when you return to it. The administrator's club activity list and Activity overview update on the same schedule. In-progress actions and open dialogs take priority. Manual data refresh remains available.
 The original [M4 registration contract](docs/M4_Registration.md) describes booking and withdrawal. The [LAN acceptance record](docs/LAN_Acceptance.md) covers later edits, cancellations and rounds.
+
+## Club announcements and reminders
+
+The announcement feed is available to signed-in students and teachers, including those who have no bookings. Current organisers of active clubs can publish and delete announcements for those clubs. The Mac administrator can delete any club announcement from **Club announcements**. Administrator deletions appear in the audit log.
+
+Each upcoming booking can have one reminder. The chosen time is stored in SQLite. When it falls due, the server creates an in-app update with the latest approved start time and venue, and the open dashboard checks for new updates periodically. Withdrawal, cancellation and a superseded booking clear the pending reminder. Moving the activity earlier removes a reminder that would fall on or after the new start. After downtime, the server delivers overdue reminders for activities that are still upcoming.
 
 ## Email delivery
 
@@ -344,9 +357,8 @@ current server data; `HttpOnly` session cookies are sent by the browser automati
 The university emblem is an unchanged PNG downloaded from the
 [SWJTU Publicity Department emblem page](https://xcb.swjtu.edu.cn/newdDetails.jsp?urltype=news.NewsContentUrl&wbnewsid=2279&wbtreeid=1733)
 ([original image](https://xcb.swjtu.edu.cn/__local/8/71/9F/C1EB1DC15BB238A2E88FCFEE4DC_EC3ED835_12E57.png)),
-retrieved on 2026-10-27. The header uses the original university wordmark from the
-[official SWJTU website](https://swjtu.edu.cn/images/logo.png), retrieved on 2026-11-09,
-with its alpha channel rendered in the official Jiaotong blue (`#0079ba`).
+retrieved on 2026-10-27. The page header uses the original emblem and bilingual university wordmark from the
+[official SWJTU website](https://swjtu.edu.cn/images/logo.png), retrieved on 2026-11-09.
 The emblem belongs to Southwest Jiaotong University. This is a course demonstration,
 not an official university service. The sign-in pages contain no demonstration shortcuts or course-project messaging.
 Global notifications dismiss after 4.5 seconds, pause on hover or keyboard focus,

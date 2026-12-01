@@ -129,15 +129,54 @@ export function report(error) {
     notice('Your session has ended. Please sign in again.');
   } else notice(error.message);
 }
+let activeActions = 0, actionRevision = 0;
 export async function busy(button, work, onError = report) {
+  activeActions++; actionRevision++;
   button.disabled = true;
-  try { await work(); } catch (error) { onError(error); } finally { button.disabled = false; }
+  try { await work(); } catch (error) { onError(error); } finally {
+    button.disabled = false;
+    activeActions--;
+  }
+}
+export const sameData = (previous, next) => JSON.stringify(previous) === JSON.stringify(next);
+
+export function configureAutoRefresh(refresh) {
+  let running = false;
+  const ready = () => !document.hidden && document.body.classList.contains('signed-in')
+    && activeActions === 0 && !document.querySelector('dialog[open]');
+  async function update() {
+    if (running || !ready()) return;
+    running = true;
+    const revision = actionRevision;
+    const canApply = () => revision === actionRevision && ready();
+    try { await refresh(canApply); }
+    catch (error) { if (error.status === 401 && canApply()) report(error); }
+    finally { running = false; }
+  }
+  window.setInterval(update, 10_000);
+  document.addEventListener('visibilitychange', update);
+  window.addEventListener('focus', update);
 }
 export function button(label, action, className = 'secondary compact') {
   const element = node('button', label, className);
   element.type = 'button';
   element.addEventListener('click', () => busy(element, action));
   return element;
+}
+export function announcementCard(entry, publishedAt, onDelete) {
+  const article = node('article', '', 'announcement-card');
+  const heading = node('div', '', 'announcement-heading');
+  heading.append(node('h2', entry.title));
+  if (onDelete) {
+    const remove = button('Delete', async () => {
+      if (await confirmAction(`Delete “${entry.title}”?`)) await onDelete();
+    });
+    remove.setAttribute('aria-label', `Delete ${entry.title}`);
+    heading.append(remove);
+  }
+  article.append(heading, node('p', `${entry.clubName} · ${publishedAt}`, 'small muted'),
+    node('p', entry.body, 'preserve-lines'));
+  return article;
 }
 export function empty(title, message) {
   const element = node('div', '', 'empty');
@@ -164,6 +203,11 @@ export function confirmAction(message) {
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish(false); });
     document.body.append(dialog); dialog.showModal();
   });
+}
+
+export function confirmActivityDeletion(title) {
+  return confirmReason('Delete activity', `Remove “${title}” from the activity lists? Students with bookings will be notified if the activity is still running or upcoming.`,
+    {maxLength:2000, confirmLabel:'Delete activity'});
 }
 
 // The confirmation carries the exact account/activity the person reviewed.

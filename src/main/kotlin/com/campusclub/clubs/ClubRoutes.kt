@@ -6,6 +6,8 @@ import com.campusclub.data.AccountRepository
 import com.campusclub.data.ClubRepository
 import com.campusclub.http.ApiException
 import com.campusclub.http.positiveId
+import com.campusclub.http.receiveJson
+import com.campusclub.http.requireLocalOrigin
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.*
@@ -17,6 +19,26 @@ fun Route.clubRoutes(accounts: AccountRepository, clubs: ClubRepository, session
         get("/clubs") {
             call.requireUser(accounts, sessions)
             call.respond(withContext(Dispatchers.IO) { clubs.listClubs(activeOnly = true) })
+        }
+        get("/announcements") {
+            call.requireUser(accounts, sessions)
+            call.respond(withContext(Dispatchers.IO) { clubs.announcements() })
+        }
+        post("/clubs/{clubId}/announcements") {
+            call.requireLocalOrigin(8080)
+            val user = call.requireUser(accounts, sessions)
+            val clubId = call.positiveId("clubId")
+            val request = call.receiveJson<PublishAnnouncementRequest>()
+            val announcement = withContext(Dispatchers.IO) { clubs.publishAnnouncement(user.id, clubId, request) }
+            call.respond(HttpStatusCode.Created, announcement)
+        }
+        delete("/clubs/{clubId}/announcements/{announcementId}") {
+            call.requireLocalOrigin(8080)
+            val user = call.requireUser(accounts, sessions)
+            val clubId = call.positiveId("clubId")
+            val announcementId = call.positiveId("announcementId")
+            withContext(Dispatchers.IO) { clubs.deleteAnnouncement(user.id, clubId, announcementId) }
+            call.respond(HttpStatusCode.NoContent)
         }
         get("/users/me/roles") {
             val user = call.requireUser(accounts, sessions)

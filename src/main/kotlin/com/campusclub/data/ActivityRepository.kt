@@ -15,7 +15,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
             it.setLong(1, request.clubId); it.setLong(2, userId); it.executeUpdate()
         }
         val id = connection.lastId()
-        connection.insertDraft(id, 1, userId, details)
+        connection.insertDraft(id, userId, details)
         connection.workspace(id)
     }
 
@@ -24,7 +24,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         val ids = connection.prepareStatement(
             """SELECT a.id FROM activities a JOIN clubs c ON c.id = a.club_id
                 JOIN club_roles r ON r.club_id = a.club_id
-                WHERE r.user_id = ? AND r.role = 'ORGANISER' AND c.status = 'ACTIVE' ORDER BY a.id DESC""",
+                WHERE r.user_id = ? AND r.role = 'ORGANISER' AND c.status = 'ACTIVE' AND a.removed_at IS NULL ORDER BY a.id DESC""",
         ).use {
             it.setLong(1, userId)
             it.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getLong("id")) } }
@@ -63,6 +63,17 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         connection.workspace(id)
     }
 
+    fun deleteDraft(userId: Long, id: Long, request: DeleteDraftRequest) = database.transaction { db ->
+        val activity = db.activity(id)
+        db.requireRole(userId, activity.clubId, "ORGANISER")
+        val version = db.requireDraft(id, request.versionId, request.revision)
+        val now = clock.instant()
+        db.prepareStatement("UPDATE activity_versions SET discarded_at=? WHERE id=?").use {
+            it.setString(1, now.toString()); it.setLong(2, version.id); it.executeUpdate()
+        }
+        if (db.versions(id).isEmpty()) db.markRemoved(id, now)
+    }
+
     fun revise(userId: Long, id: Long): ActivityWorkspace = database.transaction { connection ->
         val activity = connection.activity(id)
         connection.requireRole(userId, activity.clubId, "ORGANISER")
@@ -71,7 +82,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
             throw ActivityException(ActivityFailure.CONFLICT, "Choose a returned or closed submission from an active activity to create a new draft.")
         }
         // Copy into a new draft instead of changing the teacher's reviewed snapshot.
-        connection.insertDraft(id, previous.versionNumber + 1, userId, previous.details)
+        connection.insertDraft(id, userId, previous.details)
         connection.workspace(id)
     }
 
@@ -87,7 +98,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         if (latest.status in setOf(ReviewStatus.DRAFT, ReviewStatus.PENDING_REVIEW, ReviewStatus.CHANGES_REQUESTED)) {
             throw ActivityException(ActivityFailure.CONFLICT, "Finish the existing revision first.")
         }
-        db.insertDraft(id, latest.versionNumber + 1, userId, published.details)
+        db.insertDraft(id, userId, published.details)
         db.workspace(id)
     }
 
@@ -103,6 +114,44 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         val reason = request.reason.trim()
         if (reason.length !in 1..2000) throw ActivityException(ActivityFailure.INVALID_INPUT, "Give a cancellation reason (1–2000 characters).")
         db.cancelPublished(id, published.details.title, reason, "USER:$userId", clock.instant(), database.mailRecipients)
+    }
+
+    fun remove(userId: Long, id: Long, request: RemoveActivityRequest) = database.transaction { db ->
+        val activity = db.activity(id)
+        db.requireRole(userId, activity.clubId, "ORGANISER")
+        if (activity.publishedVersionId == null) {
+            throw ActivityException(ActivityFailure.CONFLICT, "Only a published activity can be deleted here.")
+        }
+        db.removeActivity(activity, request, "USER:$userId")
+    }
+
+    fun removeAsAdmin(adminId: Long, id: Long, request: RemoveActivityRequest) = database.transaction { db ->
+        val reason = db.removeActivity(db.activity(id), request, "ADMIN:$adminId")
+        db.recordAudit(adminId, "ACTIVITY_REMOVED", "activity:$id", "reason=$reason")
+    }
+
+    private fun Connection.removeActivity(activity: ActivityRecord, request: RemoveActivityRequest, actor: String): String {
+        val latest = versions(activity.id).first()
+        if (latest.id != request.versionId || latest.revision != request.revision) {
+            throw ActivityException(ActivityFailure.CONFLICT, "This activity changed. Refresh the list and confirm again.")
+        }
+        val reason = request.reason.trim()
+        if (reason.length !in 1..2000) throw ActivityException(ActivityFailure.INVALID_INPUT, "Give a deletion reason (1–2000 characters).")
+        val now = clock.instant()
+        val published = publishedVersion(activity)
+        if (published != null && activity.cancelReason == null && Instant.parse(published.details.endsAt).isAfter(now)) {
+            cancelPublished(activity.id, published.details.title, reason, actor, now, database.mailRecipients)
+        } else {
+            invalidateSubmissions(activity.id, reason)
+        }
+        markRemoved(activity.id, now)
+        return reason
+    }
+
+    private fun Connection.markRemoved(id: Long, now: Instant) {
+        prepareStatement("UPDATE activities SET removed_at=? WHERE id=?").use {
+            it.setString(1, now.toString()); it.setLong(2, id); it.executeUpdate()
+        }
     }
 
     fun roster(userId: Long, id: Long): Roster = database.read { db ->
@@ -125,7 +174,8 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         connection.prepareStatement(
             """$VERSION_QUERY JOIN club_roles r ON r.club_id=a.club_id
                 WHERE r.user_id=? AND r.role='REVIEWER' AND c.status='ACTIVE'
-                AND v.review_status='PENDING_REVIEW' AND v.invalid_reason IS NULL AND a.cancelled_at IS NULL ORDER BY v.submitted_at,v.id""",
+                AND v.review_status='PENDING_REVIEW' AND v.invalid_reason IS NULL AND a.cancelled_at IS NULL
+                AND a.removed_at IS NULL ORDER BY v.submitted_at,v.id""",
         ).use {
             it.setLong(1, userId)
             it.executeQuery().use { rows -> buildList {
@@ -154,7 +204,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
     }
 
     fun decide(userId: Long, versionId: Long, request: ReviewRequest): ActivityVersion = database.transaction { connection ->
-        val found = connection.prepareStatement("SELECT activity_id FROM activity_versions WHERE id=?").use {
+        val found = connection.prepareStatement("SELECT activity_id FROM activity_versions WHERE id=? AND discarded_at IS NULL").use {
             it.setLong(1, versionId)
             it.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
         } ?: throw ActivityException(ActivityFailure.NOT_FOUND, "Activity version not found.")
@@ -208,6 +258,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
                 if (!rows.next()) throw ActivityException(ActivityFailure.NOT_FOUND, "Published activity not found.")
                 val reason = rows.getString("cancel_reason")
                 if (reason != null) throw ActivityException(ActivityFailure.CANCELLED, "${rows.getString("title")} was cancelled. Reason: $reason")
+                if (rows.getString("removed_at") != null) throw ActivityException(ActivityFailure.NOT_FOUND, "Published activity not found.")
                 rows.published()
             }
         }
@@ -258,7 +309,7 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
 
     private data class ActivityRecord(val id: Long, val clubId: Long, val clubName: String, val publishedVersionId: Long?, val cancelReason: String?)
     private fun Connection.activity(id: Long): ActivityRecord = prepareStatement(
-        "SELECT a.*, c.name AS club_name FROM activities a JOIN clubs c ON c.id=a.club_id WHERE a.id=?",
+        "SELECT a.*, c.name AS club_name FROM activities a JOIN clubs c ON c.id=a.club_id WHERE a.id=? AND a.removed_at IS NULL",
     ).use {
         it.setLong(1, id)
         it.executeQuery().use { rows ->
@@ -276,12 +327,18 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
         return ActivityWorkspace(id, record.clubId, record.clubName, versions(id), record.publishedVersionId, record.cancelReason)
     }
 
-    private fun Connection.versions(id: Long): List<ActivityVersion> = prepareStatement("$VERSION_QUERY WHERE a.id=? ORDER BY v.version_no DESC").use {
+    private fun Connection.versions(id: Long): List<ActivityVersion> = prepareStatement(
+        "$VERSION_QUERY WHERE a.id=? AND v.discarded_at IS NULL ORDER BY v.version_no DESC",
+    ).use {
         it.setLong(1, id)
         it.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.version()) } }
     }
 
-    private fun Connection.insertDraft(activityId: Long, number: Int, author: Long, details: ActivityDetails) {
+    private fun Connection.insertDraft(activityId: Long, author: Long, details: ActivityDetails) {
+        val number = prepareStatement("SELECT COALESCE(MAX(version_no),0)+1 FROM activity_versions WHERE activity_id=?").use {
+            it.setLong(1, activityId)
+            it.executeQuery().use { rows -> rows.next(); rows.getInt(1) }
+        }
         prepareStatement(
             """INSERT INTO activity_versions (title, description, location, requirements, capacity,
                 registration_opens_at, registration_closes_at, starts_at, ends_at,
@@ -324,9 +381,9 @@ class ActivityRepository(private val database: Database, private val clock: Cloc
             LEFT JOIN review_decisions d ON d.version_id=v.id
             LEFT JOIN app_users reviewer_account ON reviewer_account.id=d.reviewer_id
             LEFT JOIN university_identities reviewer ON reviewer.id=reviewer_account.identity_id"""
-        const val APPROVED_QUERY = """SELECT v.*, a.club_id, a.cancel_reason, c.name AS club_name FROM activities a
+        const val APPROVED_QUERY = """SELECT v.*, a.club_id, a.cancel_reason, a.removed_at, c.name AS club_name FROM activities a
             JOIN activity_versions v ON v.id=a.published_version_id AND v.activity_id=a.id
             JOIN clubs c ON c.id=a.club_id WHERE v.review_status='APPROVED'"""
-        const val PUBLISHED_QUERY = "$APPROVED_QUERY AND c.status='ACTIVE' AND a.cancelled_at IS NULL"
+        const val PUBLISHED_QUERY = "$APPROVED_QUERY AND c.status='ACTIVE' AND a.cancelled_at IS NULL AND a.removed_at IS NULL"
     }
 }

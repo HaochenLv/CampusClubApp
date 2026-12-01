@@ -9,7 +9,7 @@ import java.time.Instant
 
 @Serializable
 data class UserNotice(val id: Long, val activityId: Long, val kind: String, val message: String,
-                      val createdAt: String, val acknowledgedAt: String?)
+                      val createdAt: String, val acknowledgedAt: String?, val activityStartsAt: String? = null)
 
 class NotificationRepository(private val database: Database, private val clock: Clock) {
     fun list(userId: Long, history: Boolean): List<UserNotice> = database.read { db ->
@@ -18,7 +18,8 @@ class NotificationRepository(private val database: Database, private val clock: 
             s.setLong(1, userId)
             s.executeQuery().use { rows -> buildList {
                 while (rows.next()) add(UserNotice(rows.getLong("id"), rows.getLong("activity_id"),
-                    rows.getString("kind"), rows.getString("message"), rows.getString("created_at"), rows.getString("acknowledged_at")))
+                    rows.getString("kind"), rows.getString("message"), rows.getString("created_at"), rows.getString("acknowledged_at"),
+                    rows.getString("activity_starts_at")))
             } }
         }
     }
@@ -52,12 +53,12 @@ internal fun Connection.queryIds(sql: String, id: Long): List<Long> = prepareSta
 }
 
 internal fun Connection.notifyUsers(users: Collection<Long>, activityId: Long, kind: String, message: String,
-                                    time: Instant, mailRecipients: Map<String,String>) {
+                                    time: Instant, mailRecipients: Map<String,String>, activityStartsAt: String? = null) {
     for (userId in users.distinct()) {
-        prepareStatement("""INSERT INTO notifications(user_id,activity_id,kind,message,created_at)
-            VALUES(?,?,?,?,?)""").use { s ->
+        prepareStatement("""INSERT INTO notifications(user_id,activity_id,kind,message,created_at,activity_starts_at)
+            VALUES(?,?,?,?,?,?)""").use { s ->
             s.setLong(1, userId); s.setLong(2, activityId); s.setString(3, kind)
-            s.setString(4, message); s.setString(5, time.toString()); s.executeUpdate()
+            s.setString(4, message); s.setString(5, time.toString()); s.setString(6, activityStartsAt); s.executeUpdate()
         }
         if (mailRecipients.isEmpty()) continue
         val number = prepareStatement("""SELECT i.campus_number FROM university_identities i

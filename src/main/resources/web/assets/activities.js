@@ -1,16 +1,20 @@
-import { $, api, node, notice, report, busy, button, empty, confirmAction, confirmReason, closeAccountMenu } from './common.js';
+import { $, api, node, notice, report, busy, button, announcementCard, empty, confirmAction, confirmReason, confirmActivityDeletion, closeAccountMenu, sameData } from './common.js';
 
 const times = ['registrationOpensAt', 'registrationClosesAt', 'startsAt', 'endsAt'];
 const timeIds = ['registration-opens', 'registration-closes', 'activity-starts', 'activity-ends'];
 let memberships = [], activeView = 'published', draft = null, reviewing = null, reloadAll;
 let selectedClub = null, publishedActivities = [], managedActivities = [], pendingReviews = [];
-let openedActivityLink = false;
 let currentUser = null, registrationAvailability = new Map(), myRegistrations = [];
-let loadRevision = 0, sessionRevision = 0;
+let loadRevision = 0, sessionRevision = 0, announcementRevision = 0;
+let editingReminder = null;
+let shownNotices = [];
+let shownAnnouncements = null;
 const pendingRegistrations = new Set();
 const statusLabel = status => ({ DRAFT:'Draft', PENDING_REVIEW:'Pending review', CHANGES_REQUESTED:'Changes requested', REJECTED:'Rejected', APPROVED:'Approved', INVALIDATED:'Closed' })[status];
-const dateText = value => value ? new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short' }).format(new Date(value)) : 'Not set';
-const viewIds = ['published', 'clubs', 'mine', 'profile'];
+const dateTimeFormat = new Intl.DateTimeFormat(document.documentElement.lang, {dateStyle:'medium', timeStyle:'short'});
+const monthFormat = new Intl.DateTimeFormat(document.documentElement.lang, {month:'short'});
+const dateText = value => value ? dateTimeFormat.format(new Date(value)) : 'Not set';
+const viewIds = ['published', 'announcements', 'clubs', 'mine', 'profile'];
 
 function showView(view, focusHeading = false) {
   activeView = view;
@@ -23,25 +27,27 @@ function showView(view, focusHeading = false) {
   if (focusHeading) $(`${view}-view`).querySelector('h1')?.focus({preventScroll:true});
 }
 export function resetActivityViews() {
-  openedActivityLink = false;
   memberships = []; draft = null; reviewing = null;
+  editingReminder = null;
+  shownNotices = [];
+  shownAnnouncements = null;
   $('discovery-filters').reset(); $('notice-history').open = false;
   $('unread-panel').hidden = true;
-  ['unread-list','notice-archive','past-list','all-review-list','activity-detail-content'].forEach(id => $(id).replaceChildren());
+  ['unread-list','notice-archive','past-list','all-review-list','activity-detail-content','announcement-list'].forEach(id => $(id).replaceChildren());
   selectedClub = null; publishedActivities = []; managedActivities = []; pendingReviews = [];
   currentUser = null; registrationAvailability = new Map(); myRegistrations = [];
   pendingRegistrations.clear(); loadRevision++; sessionRevision++;
   $('management').hidden = true; $('my-clubs-overview').hidden = false;
-  $('activity-dialog').close(); $('activity-detail-dialog').close();
+  ['activity-dialog','activity-detail-dialog','announcement-dialog','reminder-dialog'].forEach(id => $(id).close());
   ['activity-list','organise-list','review-list','mine-list'].forEach(id => $(id).replaceChildren());
   $('mine-empty').hidden = true;
   showView('published');
 }
-export async function loadActivityViews(roles, user) {
+export async function loadActivityViews(roles, user, canApply = null) {
   if (currentUser && currentUser.id !== user.id) resetActivityViews();
   currentUser = user;
-  memberships = roles;
   const revision = ++loadRevision;
+  const current = () => revision === loadRevision && currentUser?.id === user.id && (!canApply || canApply());
   const organise = roles.some(role => role.role === 'ORGANISER');
   const review = roles.some(role => role.role === 'REVIEWER');
   const [published, managed, pending, availability, registrations, notices] = await Promise.all([
@@ -49,18 +55,26 @@ export async function loadActivityViews(roles, user) {
     api('/api/v1/registrations/availability'), api('/api/v1/registrations/me'), api('/api/v1/notifications/me?history=true'),
   ]);
   // A slower response must not replace newer data or a different account's list.
-  if (revision !== loadRevision || currentUser?.id !== user.id) return;
+  if (!current()) return;
+  const clubsChanged = !canApply || !sameData([memberships, managedActivities, pendingReviews], [roles, managed, pending]);
+  const placesChanged = !canApply || !sameData([...registrationAvailability.values()], availability);
+  const publishedChanged = placesChanged || !sameData(publishedActivities, published);
+  const bookingsChanged = placesChanged || !sameData(myRegistrations, registrations);
+  memberships = roles;
   publishedActivities = published; managedActivities = managed; pendingReviews = pending;
   registrationAvailability = new Map(availability.map(item => [item.activityId, item]));
   myRegistrations = registrations;
-  renderNotices(notices);
   if (selectedClub && !roles.some(role => role.clubId === selectedClub.id)) {
     selectedClub = null;
     $('activity-dialog').close(); $('activity-detail-dialog').close();
   }
-  renderClubWorkspace(); renderParticipation(); showView(activeView);
+  if (clubsChanged) renderClubWorkspace();
+  if (publishedChanged) renderPublished(publishedActivities);
+  if (bookingsChanged) renderMine();
+  renderNotices(notices);
+  if (activeView === 'announcements') await loadAnnouncements(current);
   const link = location.pathname.match(/^\/activities\/(\d+)\/?$/);
-  if (link && !openedActivityLink) {
+  if (link) {
     let activity = published.find(item => String(item.id) === link[1]);
     let unavailable;
     if (!activity) {
@@ -69,13 +83,12 @@ export async function loadActivityViews(roles, user) {
         if (error.status !== 404 && error.status !== 410) throw error;
         unavailable = error;
       }
-      if (revision !== loadRevision || currentUser?.id !== user.id) return;
+      if (!current()) return;
     }
-    openedActivityLink = true;
     if (activity) {
-      const {row, content} = eventCard(activity), state = registrationAvailability.get(activity.id);
+      const state = registrationAvailability.get(activity.id);
+      const {row, content} = eventCard(activity, state);
       const title = activity.details.title;
-      if (state) content.append(node('p', `${state.registeredCount} / ${activity.details.capacity} registered · ${state.remainingPlaces} places left`));
       if (state?.registrationId) content.append(node('p', 'Registered'));
       else if (state?.canRegister) content.append(button('Register', async () => {
         $('activity-detail-dialog').close(); await registerActivity(activity);
@@ -85,6 +98,8 @@ export async function loadActivityViews(roles, user) {
     } else {
       openDetails(unavailable.status === 410 ? 'Activity cancelled' : 'Activity unavailable', [node('p', unavailable.message)]);
     }
+    // Keep the shared entry point from reopening after a refresh or account change.
+    history.replaceState(history.state, '', '/');
   }
 }
 
@@ -93,6 +108,29 @@ async function navigate(view) {
   closeAccountMenu(); notice(); showView(view, true);
   // Navigating back to either list also refreshes places taken by other people.
   if (view === 'published' || view === 'mine' || view === 'clubs') await reloadAll();
+  if (view === 'announcements') await loadAnnouncements();
+}
+
+async function loadAnnouncements(canApply = null) {
+  const session = sessionRevision;
+  const revision = ++announcementRevision;
+  const list = $('announcement-list');
+  const entries = await api('/api/v1/announcements');
+  if (session !== sessionRevision || revision !== announcementRevision || (canApply && !canApply())) return;
+  const managedClubs = new Set(memberships.filter(role => role.role === 'ORGANISER').map(role => role.clubId));
+  const snapshot = [entries, [...managedClubs]];
+  if (sameData(shownAnnouncements, snapshot)) return;
+  shownAnnouncements = snapshot;
+  list.replaceChildren(...entries.map(entry => {
+    const remove = managedClubs.has(entry.clubId) ? async () => {
+      await api(`/api/v1/clubs/${entry.clubId}/announcements/${entry.id}`, 'DELETE');
+      if (session !== sessionRevision) return;
+      await loadAnnouncements();
+      notice('Announcement deleted.');
+    } : undefined;
+    return announcementCard(entry, dateText(entry.publishedAt), remove);
+  }));
+  if (!entries.length) list.append(empty('No announcements yet', 'Published club announcements will appear here.'));
 }
 
 export async function openClubManagement(clubId) {
@@ -119,35 +157,46 @@ function renderClubWorkspace() {
   renderReviews(pendingReviews.filter(item => item.clubId === selectedClub.id));
 }
 
+function activityStartTime(startsAt) {
+  const line = node('p', '', 'event-meta');
+  const value = node(startsAt ? 'time' : 'span', dateText(startsAt));
+  if (startsAt) value.dateTime = startsAt;
+  line.append(node('span', 'Activity start time', 'event-time-label'), ' ', value);
+  return line;
+}
 function activityRow(details, clubName, status) {
   const row = node('article', '', 'club-row');
   const content = node('div', '', 'content');
   content.append(node('span', clubName, 'eyebrow activity-club'), node('h3', details.title));
-  content.append(node('p', `${dateText(details.startsAt)} · ${details.location}`, 'muted'));
+  const schedule = activityStartTime(details.startsAt);
+  if (details.location) schedule.append(` · ${details.location}`);
+  content.append(schedule);
   if (status) content.append(node('span', statusLabel(status), 'badge'));
   row.append(content);
   return {row, content};
 }
-function eventCard(activity) {
+function eventCard(activity, availability, expanded = false) {
   const details = activity.details, start = new Date(details.startsAt);
   const row = node('article', '', 'event-card');
   row.dataset.activityId = String(activity.id);
   row.setAttribute('aria-label', details.title);
   const date = node('div', '', 'event-date'); date.setAttribute('aria-hidden', 'true');
-  date.append(node('span', new Intl.DateTimeFormat('en', {month:'short'}).format(start)), node('strong', String(start.getDate())));
+  date.append(node('span', monthFormat.format(start)), node('strong', String(start.getDate())));
   const content = node('div', '', 'event-content');
   content.append(node('p', activity.clubName, 'event-club'), node('h3', details.title));
-  content.append(node('p', dateText(details.startsAt), 'event-meta'), node('p', details.location, 'event-meta'));
+  content.append(activityStartTime(details.startsAt), node('p', details.location, 'event-meta'));
   content.append(node('p', details.description, 'event-description'));
+  if (availability) {
+    const count = node('p', '', 'registration-count');
+    count.append(node('strong', `${availability.registeredCount} / ${details.capacity}`), ' registered');
+    content.append(count);
+  }
   const full = node('details', '', 'event-full-details');
+  full.open = expanded;
   full.append(node('summary', 'View full details'), detailBlock(details, activity.clubName));
-  full.append(activityLink(activity.id)); content.append(full); row.append(date, content);
+  content.append(full);
+  row.append(date, content);
   return {row, content};
-}
-function activityLink(id) {
-  const link = node('a', 'Activity link', 'small');
-  link.href = `/activities/${id}`;
-  return link;
 }
 function registrationStatus(activity, state) {
   const now = Date.now(), details = activity.details;
@@ -162,34 +211,39 @@ function renderParticipation() {
   renderPublished(publishedActivities);
   renderMine();
 }
+function expandedCards(list, key) {
+  return new Set([...$(list).querySelectorAll('.event-full-details[open]')]
+    .map(detail => detail.closest('article').dataset[key]));
+}
+function matchesActivityTitle(title, query) {
+  const name = title.normalize().toLocaleLowerCase();
+  let nextIndex = 0;
+  for (const character of query) {
+    const index = name.indexOf(character, nextIndex);
+    if (index === -1) return false;
+    nextIndex = index + character.length;
+  }
+  return true;
+}
 function renderPublished(activities) {
-  const keyword = $('search-activities').value.trim().toLocaleLowerCase();
-  const date = $('filter-date').value;
-  const available = activities.filter(({details, clubName}) => {
+  const keyword = $('search-activities').value.normalize().toLocaleLowerCase().replace(/\s+/gu, '');
+  const available = activities.filter(({details}) => {
     if (Date.parse(details.registrationClosesAt) <= Date.now()) return false;
-    if (date && localInput(details.startsAt).slice(0, 10) !== date) return false;
-    return [details.title, clubName, details.description, details.location, details.requirements]
-      .some(value => value.toLocaleLowerCase().includes(keyword));
+    return matchesActivityTitle(details.title, keyword);
   });
   $('activity-count').textContent = `${available.length} ${available.length === 1 ? 'activity' : 'activities'}`;
+  const expanded = expandedCards('activity-list', 'activityId');
   $('activity-list').replaceChildren();
-  if (!available.length) $('activity-list').append(keyword || date
-    ? empty('No matching activities', 'Change the search or clear the filters.')
+  if (!available.length) $('activity-list').append(keyword
+    ? empty('No matching activities', 'Try another keyword or clear your search.')
     : empty('No upcoming activities yet', 'Check back for upcoming activities.'));
   available.forEach(activity => {
-    const {row, content} = eventCard(activity);
     const state = registrationAvailability.get(activity.id), status = registrationStatus(activity, state);
-    const bar = node('div', '', 'registration-bar');
-    const summary = node('div', '', 'registration-summary');
-    const count = node('p', '', 'registration-count');
-    count.append(node('strong', `${state?.registeredCount ?? '—'} / ${activity.details.capacity}`), document.createTextNode(' registered'));
-    summary.append(count);
-    if (state) summary.append(node('p', `${state.remainingPlaces} places left`, 'small muted'));
-    if (status === 'NOT_OPEN') summary.append(node('p', `Opens ${dateText(activity.details.registrationOpensAt)}`, 'registration-deadline'));
-    else summary.append(node('p', `Closes ${dateText(activity.details.registrationClosesAt)}`, 'registration-deadline'));
+    const {row, content} = eventCard(activity, state, expanded.has(String(activity.id)));
     const actions = node('div', '', 'registration-actions');
+    if (status === 'NOT_OPEN') actions.append(node('span', `Opens ${dateText(activity.details.registrationOpensAt)}`, 'registration-deadline'));
     if (state?.registrationId != null) {
-      actions.append(node('span', 'Registered', 'registration-badge'), button('My activities', () => navigate('mine')));
+      actions.append(node('span', 'Registered', 'registration-badge'));
     } else if (currentUser?.accountType === 'STUDENT') {
       const labels = {NOT_OPEN:'Not open yet', FULL:'Fully booked', CLOSED:'Registration closed', UNAVAILABLE:'Unavailable'};
       const label = status === 'OPEN' ? 'Register' : labels[status] || 'Unavailable';
@@ -197,11 +251,13 @@ function renderPublished(activities) {
       register.disabled = pendingRegistrations.has(activity.id) || !state?.canRegister || status !== 'OPEN';
       actions.append(register);
     } else if (status === 'FULL') actions.append(node('span', 'Fully booked', 'registration-badge'));
-    bar.append(summary, actions); content.append(bar);
+    if (actions.childElementCount) content.append(actions);
     $('activity-list').append(row);
   });
 }
 function renderMine() {
+  const expandedActive = expandedCards('mine-list', 'bookingId');
+  const expandedPast = expandedCards('past-list', 'bookingId');
   $('mine-list').replaceChildren();
   $('past-list').replaceChildren();
   const active = myRegistrations.filter(item => !item.status || item.status === 'REGISTERED');
@@ -209,24 +265,71 @@ function renderMine() {
   $('mine-empty').hidden = active.length > 0 || past.length > 0;
   $('past-bookings').hidden = past.length === 0;
   past.forEach(item => {
-    const {row, content} = eventCard(item.activity);
+    const {row, content} = eventCard(item.activity, null, expandedPast.has(String(item.id)) || expandedActive.has(String(item.id)));
+    row.dataset.bookingId = String(item.id);
     const message = item.status === 'CANCELLED' ? `Cancelled · ${item.cancelReason}` : `Round ${item.round || 1} ended · Register again to take part.`;
     content.append(node('p', message, 'review-feedback'));
     $('past-list').append(row);
   });
   active.forEach(registration => {
-    const {row, content} = eventCard(registration.activity);
+    const {row, content} = eventCard(registration.activity, registrationAvailability.get(registration.activity.id), expandedActive.has(String(registration.id)));
+    row.dataset.bookingId = String(registration.id);
     const bar = node('div', '', 'registration-bar');
     const summary = node('div', '', 'registration-summary');
     summary.append(node('span', Date.now() >= Date.parse(registration.activity.details.endsAt) ? 'Registered · Activity completed' : 'Registered', 'registration-badge'));
     if (!canWithdraw(registration)) summary.append(node('p', 'Registration closed', 'registration-deadline'));
+    if (registration.remindAt) summary.append(node('p', `Reminder set for ${dateText(registration.remindAt)}`, 'registration-deadline'));
     const actions = node('div', '', 'registration-actions');
+    if (registration.remindAt || Date.parse(registration.activity.details.startsAt) > nextReminderMinute()) {
+      actions.append(button(registration.remindAt ? 'Change reminder' : 'Set reminder', () => openReminder(registration)));
+    }
     const withdraw = button(pendingRegistrations.has(registration.activity.id) ? 'Withdrawing…' : 'Withdraw', () => withdrawRegistration(registration));
     withdraw.disabled = pendingRegistrations.has(registration.activity.id) || !canWithdraw(registration);
     actions.append(withdraw); bar.append(summary, actions); content.append(bar);
     $('mine-list').append(row);
   });
 }
+const nextReminderMinute = () => (Math.floor(Date.now() / 60_000) + 1) * 60_000;
+function openReminder(registration) {
+  editingReminder = registration;
+  const start = Date.parse(registration.activity.details.startsAt);
+  const earliest = nextReminderMinute();
+  const latest = (Math.ceil(start / 60_000) - 1) * 60_000;
+  const time = $('reminder-time');
+  time.min = localInput(earliest);
+  time.max = localInput(latest);
+  time.value = registration.remindAt ? localInput(registration.remindAt)
+    : localInput(Math.max(earliest, Math.min(latest, start - 3_600_000)));
+  $('reminder-activity').textContent = registration.activity.details.title;
+  $('reminder-error').hidden = true;
+  $('remove-reminder').hidden = !registration.remindAt;
+  $('reminder-dialog').showModal();
+  time.focus();
+}
+async function changeReminder(remindAt) {
+  const form = $('reminder-form');
+  if (!editingReminder || form.getAttribute('aria-busy') === 'true') return;
+  const {id} = editingReminder;
+  const session = sessionRevision;
+  const controls = [$('save-reminder'), $('remove-reminder'), $('close-reminder')];
+  form.setAttribute('aria-busy', 'true');
+  controls.forEach(control => { control.disabled = true; });
+  $('reminder-error').hidden = true;
+  try {
+    const result = await api(`/api/v1/registrations/${id}/reminder`, 'PUT', {remindAt});
+    if (session !== sessionRevision) return;
+    myRegistrations = myRegistrations.map(item => item.id === id ? {...item, remindAt:result.remindAt} : item);
+    $('reminder-dialog').close();
+    renderMine();
+    notice(result.remindAt ? 'Reminder saved.' : 'Reminder removed.');
+  } catch (error) {
+    if (session === sessionRevision) dialogError(error, 'reminder-error', 'reminder-dialog');
+  } finally {
+    controls.forEach(control => { control.disabled = false; });
+    form.removeAttribute('aria-busy');
+  }
+}
+
 function rememberRegistration(registration) {
   const activity = registration.activity, previous = registrationAvailability.get(activity.id);
   myRegistrations = [registration, ...myRegistrations.filter(item => item.id !== registration.id)]
@@ -302,7 +405,6 @@ function renderManaged(activities) {
     if (activity.cancelReason) content.append(node('p', `Cancelled · ${activity.cancelReason}`, 'review-feedback'));
     if (version.invalidReason) content.append(node('p', version.invalidReason, 'review-feedback'));
     if (published) {
-      actions.append(activityLink(activity.id));
       actions.append(button('Participant list', () => showRoster(activity.id, published.details.title)));
       if (!activity.cancelReason && Date.parse(published.details.endsAt) > Date.now()) {
         if (['APPROVED','REJECTED','INVALIDATED'].includes(version.status) && Date.parse(published.details.startsAt) > Date.now()) {
@@ -319,9 +421,20 @@ function renderManaged(activities) {
           await reloadAll(); notice('Activity cancelled.');
         }));
       }
+      actions.append(button('Delete activity', async () => {
+        const reason = await confirmActivityDeletion(published.details.title);
+        if (!reason) return;
+        await api(`/api/v1/activities/${activity.id}`, 'DELETE', {versionId:version.id, revision:version.revision, reason});
+        await reloadAll(); notice('Activity deleted.');
+      }));
     }
     if (version.status === 'DRAFT') {
       actions.append(button('Edit draft', async () => openDraft(await api(`/api/v1/activities/${activity.id}/workspace`))));
+      actions.append(button('Delete draft', async () => {
+        if (!await confirmAction('Delete this saved draft?')) return;
+        await api(`/api/v1/activities/${activity.id}/draft`, 'DELETE', {versionId:version.id, revision:version.revision});
+        await reloadAll(); notice('Draft deleted.');
+      }));
       actions.append(button('Submit for review', async () => {
         if (!await confirmAction('Submit this saved version for review? Its content will be locked while it is reviewed.')) return;
         await api(`/api/v1/activities/${activity.id}/submit`, 'POST', { versionId:version.id, revision:version.revision });
@@ -370,11 +483,27 @@ async function showRoster(id, title) {
 }
 
 function renderNotices(notices) {
+  const deliveries = new Map();
+  for (const item of notices) {
+    if (item.kind === 'ACTIVITY_REMINDER' && !deliveries.has(item.activityId)) deliveries.set(item.activityId, Date.parse(item.createdAt));
+  }
+  let delivered = false;
+  myRegistrations = myRegistrations.map(item => {
+    if (!item.remindAt || !(Date.parse(item.remindAt) <= deliveries.get(item.activity.id))) return item;
+    delivered = true;
+    return {...item, remindAt:null};
+  });
+  if (delivered && activeView === 'mine') renderMine();
+  const sameNotices = shownNotices.length === notices.length && notices.every((item, index) =>
+    shownNotices[index].id === item.id && shownNotices[index].acknowledgedAt === item.acknowledgedAt);
+  if (sameNotices && $('notice-archive').childElementCount) return;
+  shownNotices = notices;
   const unread = notices.filter(item => !item.acknowledgedAt);
   $('unread-panel').hidden = unread.length === 0;
   const card = (item, acknowledge) => {
     const row = node('article', '', 'update-row');
-    row.append(node('p', item.message), node('small', dateText(item.createdAt), 'muted'));
+    const message = item.activityStartsAt ? `${item.message} Starts ${dateText(item.activityStartsAt)}.` : item.message;
+    row.append(node('p', message), node('small', dateText(item.createdAt), 'muted'));
     if (acknowledge) row.append(button('I understand', async () => {
       await api(`/api/v1/notifications/${item.id}/acknowledge`, 'POST');
       await reloadAll();
@@ -431,7 +560,7 @@ function detailBlock(details, clubName) {
   const list = node('dl');
   const fields = [ ['Location', details.location], ['Maximum participants', String(details.capacity)],
     ['Registration opens', dateText(details.registrationOpensAt)], ['Registration closes', dateText(details.registrationClosesAt)],
-    ['Activity starts', dateText(details.startsAt)], ['Activity ends', dateText(details.endsAt)],
+    ['Activity start time', dateText(details.startsAt)], ['Activity end time', dateText(details.endsAt)],
     ['Participation requirements', details.requirements || 'None specified.'] ];
   fields.forEach(([label, value]) => list.append(node('dt', label), node('dd', value)));
   block.append(list); return block;
@@ -487,8 +616,7 @@ function dialogError(error, id, dialog) {
 export function configureActivities(refreshDashboard) {
   reloadAll = refreshDashboard;
   $('discovery-filters').addEventListener('submit', event => event.preventDefault());
-  $('discovery-filters').addEventListener('input', () => renderPublished(publishedActivities));
-  $('discovery-filters').addEventListener('reset', () => queueMicrotask(() => renderPublished(publishedActivities)));
+  $('search-activities').addEventListener('input', () => renderPublished(publishedActivities));
   $('queue-sort').addEventListener('change', renderClubWorkspace);
   $('review-history').addEventListener('click', event => busy(event.currentTarget, showReviewHistory));
   document.addEventListener('campus-signed-out', resetActivityViews);
@@ -506,9 +634,56 @@ export function configureActivities(refreshDashboard) {
   $('browse-activities').addEventListener('click', event => busy(event.currentTarget, () => navigate('published')));
   $('back-to-clubs').addEventListener('click', () => { selectedClub = null; renderClubWorkspace(); });
   $('new-activity').addEventListener('click', () => openDraft());
+  $('new-announcement').addEventListener('click', () => {
+    $('announcement-form').reset(); $('announcement-error').hidden = true;
+    $('announcement-club').textContent = selectedClub.name;
+    $('announcement-dialog').showModal(); $('announcement-title').focus();
+  });
+  $('close-announcement').addEventListener('click', () => $('announcement-dialog').close());
+  $('announcement-dialog').addEventListener('cancel', event => {
+    if ($('submit-announcement').disabled) event.preventDefault();
+  });
+  $('announcement-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const submit = $('submit-announcement');
+    if (submit.disabled || !selectedClub) return;
+    $('announcement-error').hidden = true;
+    const request = Object.fromEntries(new FormData(event.currentTarget));
+    const session = sessionRevision;
+    const clubId = selectedClub.id;
+    $('close-announcement').disabled = true;
+    busy(submit, async () => {
+      try {
+        await api(`/api/v1/clubs/${clubId}/announcements`, 'POST', request);
+        if (session !== sessionRevision) return;
+        $('announcement-dialog').close(); notice('Announcement published.');
+      } finally {
+        $('close-announcement').disabled = false;
+      }
+    }, error => {
+      if (session === sessionRevision) dialogError(error, 'announcement-error', 'announcement-dialog');
+    });
+  });
+  $('close-reminder').addEventListener('click', () => $('reminder-dialog').close());
+  $('reminder-dialog').addEventListener('cancel', event => {
+    if ($('reminder-form').getAttribute('aria-busy') === 'true') event.preventDefault();
+  });
+  $('reminder-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const value = $('reminder-time').value;
+    const time = new Date(value);
+    if (!Number.isFinite(time.getTime()) || localInput(time) !== value) {
+      dialogError(new Error('Choose a valid reminder date and time.'), 'reminder-error', 'reminder-dialog');
+      return;
+    }
+    changeReminder(time.toISOString());
+  });
+  $('remove-reminder').addEventListener('click', () => changeReminder(null));
   $('close-activity').addEventListener('click', () => $('activity-dialog').close());
   $('close-detail').addEventListener('click', () => $('activity-detail-dialog').close());
-  $('review-outcome').addEventListener('change', () => { $('review-comment').required = $('review-outcome').value !== 'APPROVE'; });
+  $('review-form').addEventListener('change', event => {
+    if (event.target.name === 'decision') $('review-comment').required = event.target.value !== 'APPROVE';
+  });
   $('activity-dialog').addEventListener('cancel', event => {
     if ($('activity-form').getAttribute('aria-busy') === 'true') event.preventDefault();
   });
