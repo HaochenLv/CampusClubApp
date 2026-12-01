@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-Campus Club 是第 15 组的软件工程课程项目，给校园社团提供一个从提交活动、审核发布到学生报名的网站。当前版本为 **0.6.0**。
+Campus Club 是第 15 组的软件工程课程项目，给校园社团提供一个从提交活动、审核发布到学生报名的网站。
 
 ## 项目功能
 
@@ -55,7 +55,7 @@ Mac 桌面测试版也可以双击 **启动 Campus Club.command**，并保持终
 
 **73 项自动化测试**和四角色 Chrome 联测均通过。小组确认 **iPhone 和 Android 真机测试均通过**。运行 `./gradlew test` 可复查自动化结果，报告在 `build/reports/tests/test/index.html`。
 
-- [版本演进和测试摘要](CHANGELOG.md)
+- [开发记录和测试摘要](CHANGELOG.md)
 - [功能验收记录与演示流程](docs/LAN_Acceptance.md)
 - [项目架构图与数据库 ER 图](docs/System_Design.md)
 

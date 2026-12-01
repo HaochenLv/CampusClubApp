@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Campus Club is Group 15's Software Engineering mini project. It is a web app for publishing campus club activities, reviewing submissions and managing student registrations. The current build is **0.6.0**.
+Campus Club is Group 15's Software Engineering mini project. It is a web app for publishing campus club activities, reviewing submissions and managing student registrations.
 
 ## What the app does
 
@@ -73,7 +73,7 @@ Run `./gradlew test` and open `build/reports/tests/test/index.html`. Run `./grad
 
 The 73 automated tests and four-role browser walkthrough passed. The team also confirmed successful tests on iPhone and Android devices.
 
-- [Version history and test summary](CHANGELOG.md)
+- [Development history and test summary](CHANGELOG.md)
 - [Acceptance record and browser checks](docs/LAN_Acceptance.md)
 - [System architecture and database ER diagram (Chinese)](docs/System_Design.md)
 

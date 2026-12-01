@@ -1,13 +1,13 @@
-# Campus Club version history
+# Campus Club development history
 
-The first two entries are tagged releases. Later entries describe the features delivered in each project snapshot.
+Each entry records what changed, what was tested and the corresponding project snapshot.
 
 ## 2026-10-27 — Ktor startup and simulated sign-in
 
 | Snapshot | Change | Verification |
 | --- | --- | --- |
-| [`v0.1.0`](https://github.com/HaochenLv/CampusClubApp/tree/v0.1.0) | Added the Gradle project, Ktor server and `GET /health`. | Ktor checked the health response and routing. |
-| [`v0.2.0`](https://github.com/HaochenLv/CampusClubApp/tree/v0.2.0) | Stored demo student and teacher accounts in SQLite. Added login, logout and cookie-backed sessions. | Checked sign-in, invalid credentials, session expiry and persisted accounts. |
+| [Ktor setup](https://github.com/HaochenLv/CampusClubApp/tree/dfe8a5c) | Added the Gradle project, Ktor server and `GET /health`. | Ktor checked the health response and routing. |
+| [Demo account sign-in](https://github.com/HaochenLv/CampusClubApp/tree/e670b75) | Stored demo student and teacher accounts in SQLite. Added login, logout and cookie-backed sessions. | Checked sign-in, invalid credentials, session expiry and persisted accounts. |
 
 ## 2026-11-16 — Club roles, review and registration
 
@@ -25,7 +25,7 @@ The first two entries are tagged releases. Later entries describe the features d
 
 [Snapshot `27d5f23`](https://github.com/HaochenLv/CampusClubApp/tree/27d5f23)
 
-## 2026-12-01 — Version 0.6.0
+## 2026-12-01 — Announcements, reminders and live updates
 
 - Added club announcements, personal booking reminders and deletion of saved drafts and activities.
 - Added a dedicated administrator club page with activity management and retained the overall activity list.
