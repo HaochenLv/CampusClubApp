@@ -297,7 +297,6 @@ class RegistrationTest {
                     ready.countDown()
                     assertTrue(start.await(10, TimeUnit.SECONDS))
                     registrations.register(2, activityId)
-                    Unit
                 }
             }
             assertTrue(ready.await(10, TimeUnit.SECONDS))

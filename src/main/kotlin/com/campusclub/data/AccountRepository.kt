@@ -8,19 +8,18 @@ import java.nio.file.Path
 import java.sql.Connection
 import java.sql.ResultSet
 
-class AccountRepository(databasePath: Path) {
-    private val database = Database(databasePath)
+class AccountRepository(private val database: Database) {
+    constructor(databasePath: Path) : this(Database(databasePath))
 
     init {
         database.transaction { seedDemoAccounts(it) }
     }
 
     fun findForLogin(type: AccountType, campusNumber: String): StoredAccount? =
-        openConnection().use { connection ->
+        database.openConnection().use { connection ->
             connection.prepareStatement(
                 "$ACCOUNT_QUERY WHERE i.account_type = ? AND i.campus_number = ?",
             ).use { statement ->
-                // Bound parameters keep request data separate from SQL syntax.
                 statement.setString(1, type.name)
                 statement.setString(2, campusNumber.trim().lowercase())
                 statement.executeQuery().use { rows ->
@@ -29,7 +28,7 @@ class AccountRepository(databasePath: Path) {
             }
         }
 
-    fun findUserById(id: Long): UserProfile? = openConnection().use { connection ->
+    fun findUserById(id: Long): UserProfile? = database.openConnection().use { connection ->
         connection.prepareStatement("$ACCOUNT_QUERY WHERE u.id = ?").use { statement ->
             statement.setLong(1, id)
             statement.executeQuery().use { rows -> if (rows.next()) rows.profile() else null }
@@ -43,8 +42,6 @@ class AccountRepository(databasePath: Path) {
             }
         }
     }
-
-    private fun openConnection(): Connection = database.openConnection()
 
     private fun seedDemoAccounts(connection: Connection) {
         // These are public demonstration credentials, unrelated to real campus accounts.

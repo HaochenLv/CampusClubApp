@@ -37,8 +37,8 @@ fun main() {
 }
 
 fun Application.module(databasePath: Path = Database.defaultPath(), sessions: SessionStore = SessionStore(), clock: Clock = Clock.systemUTC()) {
-    val accounts = AccountRepository(databasePath)
     val database = Database(databasePath)
+    val accounts = AccountRepository(database)
     startMailDelivery(database, clock)
     val clubs = ClubRepository(database, clock)
     val activities = ActivityRepository(database, clock)
@@ -59,7 +59,7 @@ fun Application.module(databasePath: Path = Database.defaultPath(), sessions: Se
 
 fun Application.adminModule(databasePath: Path = Database.defaultPath(), sessions: SessionStore = SessionStore()) {
     val database = Database(databasePath)
-    val accounts = AccountRepository(databasePath)
+    val accounts = AccountRepository(database)
     configureHttp()
     routing {
         adminRoutes(AdminRepository(database), accounts, ClubRepository(database), sessions, AccountAdministration(database), ActivityRepository(database))

@@ -2,7 +2,7 @@ package com.campusclub.auth
 
 import kotlinx.serialization.Serializable
 
-// Identity types do not grant club roles; those will be managed separately.
+// Organiser and reviewer permissions are stored per club.
 @Serializable
 enum class AccountType { STUDENT, TEACHER }
 

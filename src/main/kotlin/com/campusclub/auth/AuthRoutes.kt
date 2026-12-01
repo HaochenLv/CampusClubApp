@@ -2,16 +2,12 @@ package com.campusclub.auth
 
 import com.campusclub.data.AccountRepository
 import com.campusclub.http.ApiException
-import com.campusclub.http.acceptLocalOrigin
+import com.campusclub.http.receiveJson
+import com.campusclub.http.requireLocalOrigin
 import com.campusclub.http.setSessionCookie
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.BadRequestException
-import io.ktor.server.request.contentType
-import io.ktor.server.request.receive
-import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -29,14 +25,9 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
 
     route("/api/v1") {
         post("/auth/login") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
-            if (!call.acceptLocalOrigin()) return@post
-            if (call.request.contentType().withoutParameters() != ContentType.Application.Json) {
-                call.respond(HttpStatusCode.UnsupportedMediaType, ErrorResponse("Send an application/json body."))
-                return@post
-            }
+            call.requireLocalOrigin(8080)
             val request = try {
-                call.receive<LoginRequest>()
+                call.receiveJson<LoginRequest>()
             } catch (_: BadRequestException) {
                 call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid login request."))
                 return@post
@@ -47,7 +38,6 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
                 return@post
             }
 
-            // JDBC blocks a thread; keep database work away from the server's request threads.
             val account = withContext(Dispatchers.IO) {
                 accounts.findForLogin(request.accountType, campusNumber)
             }
@@ -63,22 +53,18 @@ fun Route.authRoutes(accounts: AccountRepository, sessions: SessionStore) {
                 return@post
             }
 
-            // Each successful login replaces this browser's previous session identifier.
             sessions.invalidate(call.request.cookies[SESSION_COOKIE])
             call.setSessionCookie(SESSION_COOKIE, sessions.create(account.profile.id, account.profile.sessionEpoch))
             call.respond(HttpStatusCode.OK, account.profile)
         }
 
         get("/users/me") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             val user = call.requireUser(accounts, sessions)
             call.respond(user)
         }
 
         post("/auth/logout") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
-            if (!call.acceptLocalOrigin()) return@post
-            // Removing the server record also rejects replay of a copied, old cookie.
+            call.requireLocalOrigin(8080)
             sessions.invalidate(call.request.cookies[SESSION_COOKIE])
             call.setSessionCookie(SESSION_COOKIE, "", clear = true)
             call.respond(HttpStatusCode.NoContent)

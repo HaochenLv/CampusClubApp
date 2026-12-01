@@ -59,16 +59,6 @@ suspend inline fun <reified T : Any> ApplicationCall.receiveJson(): T {
     return receive<T>()
 }
 
-suspend fun ApplicationCall.acceptLocalOrigin(port: Int = 8080): Boolean {
-    return try {
-        requireLocalOrigin(port)
-        true
-    } catch (exception: ApiException) {
-        respond(exception.status, ErrorResponse(exception.message!!))
-        false
-    }
-}
-
 fun ApplicationCall.requireLocalOrigin(port: Int) {
     val origin = request.headers[HttpHeaders.Origin]
     val extraOrigins = if (port == 8080) {
